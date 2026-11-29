@@ -295,6 +295,20 @@ pub enum Event {
 
 type Waker = Box<dyn Fn() + Send + Sync>;
 
+/// Move every event that is already queued. Returns false once the frontend
+/// has dropped its receiver.
+fn forward_ready(
+    from: &mut UnboundedReceiver<Event>,
+    to: &tokio::sync::mpsc::UnboundedSender<Event>,
+) -> bool {
+    while let Ok(event) = from.try_recv() {
+        if to.send(event).is_err() {
+            return false;
+        }
+    }
+    true
+}
+
 pub struct Handle {
     cmd: crossbeam_channel::Sender<Command>,
     events: Mutex<UnboundedReceiver<Event>>,
@@ -318,24 +332,43 @@ impl Handle {
                 .enable_all()
                 .build()
                 .expect("tokio runtime");
-            // Forward worker events to the frontend and wake it once per
-            // burst, so the interface repaints on events instead of polling.
-            runtime.spawn(async move {
-                while let Some(event) = worker_rx.recv().await {
-                    if evt_tx.send(event).is_err() {
-                        return;
-                    }
-                    while let Ok(event) = worker_rx.try_recv() {
-                        if evt_tx.send(event).is_err() {
+            runtime.block_on(async move {
+                // Forward worker events to the frontend and wake it once per
+                // burst, so the interface repaints on events instead of polling.
+                let (finished, mut worker_done) = tokio::sync::oneshot::channel::<()>();
+                let forwarder = tokio::spawn(async move {
+                    loop {
+                        tokio::select! {
+                            biased;
+                            event = worker_rx.recv() => {
+                                let Some(event) = event else { break };
+                                if evt_tx.send(event).is_err() {
+                                    return;
+                                }
+                            }
+                            _ = &mut worker_done => {
+                                // The worker has returned. Deliver what it
+                                // already sent (a startup failure is its only
+                                // event) before the runtime is torn down.
+                                forward_ready(&mut worker_rx, &evt_tx);
+                                break;
+                            }
+                        }
+                        if !forward_ready(&mut worker_rx, &evt_tx) {
                             return;
+                        }
+                        if let Some(wake) = wake.get() {
+                            wake();
                         }
                     }
                     if let Some(wake) = wake.get() {
                         wake();
                     }
-                }
+                });
+                run_worker(dir, cmd_rx, worker_tx).await;
+                let _ = finished.send(());
+                let _ = forwarder.await;
             });
-            runtime.block_on(run_worker(dir, cmd_rx, worker_tx));
         });
         Self {
             cmd: cmd_tx,
