@@ -93,12 +93,19 @@ pub(super) fn segment(ui: &mut egui::Ui, label: &str, on: bool) -> bool {
 }
 
 pub(super) fn primary(ui: &mut egui::Ui, label: &str) -> bool {
-    ui.add(
-        egui::Button::new(egui::RichText::new(label).color(theme::INK).size(14.0))
-            .fill(theme::ACCENT)
-            .corner_radius(egui::CornerRadius::same(8)),
+    ui.add(primary_button(label)).clicked()
+}
+
+/// The single emphasised action of a row. Disabled states dim through egui.
+pub(super) fn primary_button(label: &str) -> egui::Button<'static> {
+    egui::Button::new(
+        egui::RichText::new(label)
+            .family(egui::FontFamily::Name("semibold".into()))
+            .color(theme::INK)
+            .size(14.0),
     )
-    .clicked()
+    .fill(theme::ACCENT)
+    .stroke(egui::Stroke::NONE)
 }
 
 pub(super) fn glyph(post: &PostRow) -> &'static str {
@@ -181,37 +188,76 @@ pub(super) fn fitted(size: egui::Vec2, max: egui::Vec2) -> egui::Vec2 {
 }
 
 pub(super) fn columns_for(width: f32) -> Columns {
-    let date = if width >= 800.0 { 132.0 } else { 105.0 };
-    let size = if width >= 640.0 { 72.0 } else { 64.0 };
-    let files = if width >= 640.0 { 52.0 } else { 36.0 };
-    let parts = if width >= 640.0 { 56.0 } else { 40.0 };
-    let poster = if width >= 800.0 {
-        120.0
-    } else if width >= 640.0 {
-        80.0
+    let wide = width >= 800.0;
+    let medium = width >= 640.0;
+    // Fixed columns fit their widest value at the table font sizes; the title
+    // takes the remainder.
+    let date = 124.0;
+    let size = 76.0;
+    let files = if medium { 50.0 } else { 38.0 };
+    let parts = if medium { 58.0 } else { 44.0 };
+    let gap = if width >= 760.0 { 14.0 } else { 6.0 };
+    // The title is worth more than a clipped poster address in narrow panes.
+    let poster = if wide {
+        132.0
+    } else if width >= 760.0 {
+        96.0
     } else {
         0.0
     };
-    let status = if width >= 800.0 { 78.0 } else { 60.0 };
-    let title = (width - date - size - files - parts - poster - status - 40.0).max(40.0);
+    let status = 88.0;
+    let title = (width - date - size - files - parts - gap - poster - status - 40.0).max(40.0);
     Columns {
         date,
         title,
         size,
         files,
         parts,
+        gap,
         poster,
         status,
     }
 }
 
-pub(super) fn paint_cells(
-    ui: &egui::Ui,
-    mut x: f32,
-    rect: egui::Rect,
-    cells: &[(f32, &str, Color32, bool)],
-) {
-    for (width, text, color, mono) in cells {
+/// A coloured dot plus label keeps the status column scannable without
+/// colouring whole rows.
+pub(super) fn paint_status(ui: &egui::Ui, rect: egui::Rect, label: &str, color: Color32) {
+    if !ui.is_rect_visible(rect) {
+        return;
+    }
+    let dot = egui::pos2(rect.left() + CELL_PAD + 3.0, rect.center().y + 0.5);
+    ui.painter().circle_filled(dot, 3.0, color);
+    let text = egui::Rect::from_min_max(
+        egui::pos2(dot.x + 9.0, rect.top()),
+        egui::pos2(rect.right() - 2.0, rect.bottom()),
+    );
+    let text_color = if color == theme::ACCENT {
+        theme::DIM
+    } else {
+        color
+    };
+    paint_elided(
+        ui,
+        text,
+        label,
+        text_color,
+        FontId::proportional(13.0),
+        egui::Align::Min,
+    );
+}
+
+pub(super) fn parts_label(segments: i64) -> String {
+    match segments {
+        count if count <= 0 => "parts unknown".into(),
+        count => plural(count, "part", "parts"),
+    }
+}
+
+/// One table cell: width, text, colour, monospace, right-aligned.
+pub(super) type Cell<'a> = (f32, &'a str, Color32, bool, bool);
+
+pub(super) fn paint_cells(ui: &egui::Ui, mut x: f32, rect: egui::Rect, cells: &[Cell<'_>]) {
+    for (width, text, color, mono, right) in cells {
         if *width <= 0.0 {
             continue;
         }
@@ -222,25 +268,122 @@ pub(super) fn paint_cells(
         } else {
             FontId::proportional(13.5)
         };
-        let shown = fit_chars(text, *width, if *mono { 7.4 } else { 7.0 });
-        clip_text(ui, cell.shrink2(egui::vec2(2.0, 0.0)), &shown, *color, font);
+        let align = if *right {
+            egui::Align::Max
+        } else {
+            egui::Align::Min
+        };
+        paint_elided(
+            ui,
+            cell.shrink2(egui::vec2(CELL_PAD, 0.0)),
+            text,
+            *color,
+            font,
+            align,
+        );
         x += *width;
     }
 }
 
-pub(super) fn fit_chars(text: &str, width: f32, px: f32) -> String {
-    let max = ((width - 8.0) / px).floor().max(1.0) as usize;
-    trim(text, max)
+pub(super) const CELL_PAD: f32 = 6.0;
+
+/// Paint one line inside `rect`, ending in an ellipsis when it does not fit.
+/// Widths come from the real glyph metrics, so narrow columns never cut a
+/// value that would have fitted. egui caches the laid-out galley per job.
+pub(super) fn paint_elided(
+    ui: &egui::Ui,
+    rect: egui::Rect,
+    text: &str,
+    color: Color32,
+    font: FontId,
+    align: egui::Align,
+) -> f32 {
+    if rect.width() < 1.0 || text.is_empty() || !ui.is_rect_visible(rect) {
+        return 0.0;
+    }
+    let mut job = egui::text::LayoutJob::simple_singleline(text.to_owned(), font, color);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(rect.width());
+    let galley = ui.painter().layout_job(job);
+    let size = galley.size();
+    let x = match align {
+        egui::Align::Min => rect.left(),
+        egui::Align::Center => rect.center().x - size.x / 2.0,
+        egui::Align::Max => rect.right() - size.x,
+    };
+    ui.painter().with_clip_rect(rect).galley(
+        egui::pos2(x, rect.center().y - size.y / 2.0),
+        galley,
+        color,
+    );
+    size.x
 }
 
 pub(super) fn clip_text(ui: &egui::Ui, rect: egui::Rect, text: &str, color: Color32, font: FontId) {
-    ui.painter().with_clip_rect(rect).text(
-        rect.left_center() + egui::vec2(4.0, 0.0),
-        egui::Align2::LEFT_CENTER,
+    paint_elided(
+        ui,
+        rect.shrink2(egui::vec2(4.0, 0.0)),
         text,
-        font,
         color,
+        font,
+        egui::Align::Min,
     );
+}
+
+/// Single-line input with the same height and corner radius as buttons.
+pub(super) fn text_field<'a>(text: &'a mut String, hint: &str) -> egui::TextEdit<'a> {
+    egui::TextEdit::singleline(text)
+        .hint_text(egui::RichText::new(hint).color(theme::FAINT))
+        .margin(egui::Margin::symmetric(10, 6))
+}
+
+/// Small rounded label for states and counts.
+pub(super) fn pill(
+    ui: &egui::Ui,
+    anchor: egui::Pos2,
+    align: egui::Align2,
+    text: &str,
+    fg: Color32,
+) {
+    let galley = ui
+        .painter()
+        .layout_no_wrap(text.to_owned(), FontId::proportional(11.5), fg);
+    let size = galley.size() + egui::vec2(14.0, 6.0);
+    let rect = align.anchor_size(anchor, size);
+    ui.painter().rect_filled(
+        rect,
+        egui::CornerRadius::same(9),
+        theme::BG.gamma_multiply(0.82),
+    );
+    ui.painter()
+        .galley(rect.center() - galley.size() / 2.0, galley, fg);
+}
+
+/// Centred explanation for a pane with nothing to show yet.
+pub(super) fn empty_state(ui: &mut egui::Ui, title: &str, body: &str) {
+    ui.add_space((ui.available_height() * 0.22).clamp(16.0, 120.0));
+    ui.vertical_centered(|ui| {
+        ui.label(
+            egui::RichText::new(title)
+                .family(egui::FontFamily::Name("semibold".into()))
+                .size(18.0)
+                .color(theme::TEXT),
+        );
+        ui.add_space(2.0);
+        ui.scope(|ui| {
+            ui.set_max_width(ui.available_width().min(460.0));
+            ui.label(theme::dim(body));
+        });
+        ui.add_space(6.0);
+    });
+}
+
+/// "1 file" / "3 files" without the caller repeating the branch.
+pub(super) fn plural(count: i64, one: &str, many: &str) -> String {
+    if count == 1 {
+        format!("1 {one}")
+    } else {
+        format!("{count} {many}")
+    }
 }
 
 pub(super) fn paint_check(ui: &egui::Ui, rect: egui::Rect, on: bool, hover: bool) {

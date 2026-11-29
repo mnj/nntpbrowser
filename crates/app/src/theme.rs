@@ -10,6 +10,10 @@ pub const RAISED: Color32 = Color32::from_rgb(0x26, 0x2a, 0x34);
 pub const HAIRLINE: Color32 = Color32::from_rgb(0x34, 0x38, 0x46);
 pub const TEXT: Color32 = Color32::from_rgb(0xe8, 0xea, 0xef);
 pub const DIM: Color32 = Color32::from_rgb(0x9a, 0xa3, 0xb2);
+/// Hints and separators that must recede behind `DIM` labels.
+pub const FAINT: Color32 = Color32::from_rgb(0x6b, 0x73, 0x82);
+/// Row dividers inside lists; panel edges keep `HAIRLINE`.
+pub const DIVIDER: Color32 = Color32::from_rgb(0x25, 0x29, 0x33);
 pub const ACCENT: Color32 = Color32::from_rgb(0x3d, 0xbe, 0xa5);
 pub const WARN: Color32 = Color32::from_rgb(0xe6, 0xb3, 0x5a);
 pub const DANGER: Color32 = Color32::from_rgb(0xe1, 0x5d, 0x5d);
@@ -67,7 +71,8 @@ pub fn install(ctx: &egui::Context) {
     visuals.window_stroke = Stroke::new(1.0, HAIRLINE);
     visuals.window_corner_radius = CornerRadius::same(12);
     visuals.menu_corner_radius = CornerRadius::same(12);
-    visuals.selection.bg_fill = ACCENT;
+    // Translucent, so selected text stays readable in its own colour.
+    visuals.selection.bg_fill = Color32::from_rgba_unmultiplied(0x3d, 0xbe, 0xa5, 0x55);
     visuals.selection.stroke = Stroke::new(1.0, ACCENT);
     for widget in [
         &mut visuals.widgets.noninteractive,
@@ -76,7 +81,7 @@ pub fn install(ctx: &egui::Context) {
         &mut visuals.widgets.active,
         &mut visuals.widgets.open,
     ] {
-        widget.corner_radius = CornerRadius::same(10);
+        widget.corner_radius = CornerRadius::same(8);
         widget.bg_stroke = Stroke::new(1.0, HAIRLINE);
         widget.fg_stroke.color = TEXT;
     }
@@ -89,7 +94,10 @@ pub fn install(ctx: &egui::Context) {
     visuals.widgets.active.weak_bg_fill = ACCENT;
     visuals.widgets.active.fg_stroke.color = INK;
     visuals.widgets.open.bg_fill = RAISED;
-    ctx.set_visuals(visuals);
+    // The palette is dark-only. Following a light system appearance would mix
+    // egui's light widget visuals into the dark panels.
+    ctx.set_theme(egui::Theme::Dark);
+    ctx.set_visuals_of(egui::Theme::Dark, visuals);
 
     ctx.style_mut_of(egui::Theme::Dark, |style| {
         style

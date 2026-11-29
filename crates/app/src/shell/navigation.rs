@@ -40,7 +40,13 @@ impl Browser {
                 if ui.button("Settings").clicked() {
                     self.options_open = true;
                 }
-                if nav_tab(ui, "Downloads", self.screen == Screen::Queue) {
+                let active = self.jobs.iter().filter(|job| is_active(&job.state)).count();
+                let downloads = if active > 0 {
+                    format!("Downloads  {active}")
+                } else {
+                    "Downloads".to_owned()
+                };
+                if nav_tab(ui, &downloads, self.screen == Screen::Queue) {
                     self.screen = Screen::Queue;
                     self.overlay = None;
                     self.preview_post = None;

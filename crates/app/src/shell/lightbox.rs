@@ -120,7 +120,11 @@ impl Browser {
                 if let Some(tex) = tex {
                     let size = fitted(
                         tex.size_vec2(),
-                        egui::vec2(ui.available_width().min(880.0), (ctx.content_rect().height() - 240.0).clamp(120.0, 520.0)),
+                        // Large windows show large images; small ones keep the controls on screen.
+                        egui::vec2(
+                            (ctx.content_rect().width() - 160.0).clamp(240.0, 1600.0),
+                            (ctx.content_rect().height() - 240.0).clamp(120.0, 1200.0),
+                        ),
                     );
                     ui.image((tex.id(), size));
                 }

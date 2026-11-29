@@ -16,7 +16,7 @@ use engine::{
 };
 
 use crate::format::{
-    age, format_bytes, format_stamp, grid_columns, passes_filter, scrub, FeedFilter,
+    age, format_bytes, format_count, format_stamp, grid_columns, passes_filter, scrub, FeedFilter,
 };
 use crate::theme;
 
@@ -154,6 +154,7 @@ struct Columns {
     size: f32,
     files: f32,
     parts: f32,
+    gap: f32,
     poster: f32,
     status: f32,
 }
@@ -243,6 +244,11 @@ pub struct Browser {
     selection: HashSet<i64>,
     anchor: Option<i64>,
     article_split: f32,
+    /// Row reached by held arrow keys; opened once the keys settle.
+    key_cursor: Option<i64>,
+    key_moved_at: Option<Instant>,
+    /// Last frame's article-list scroll offset and viewport height.
+    article_viewport: (f32, f32),
     posts_loading: bool,
     append_posts: bool,
     posts_full: bool,
@@ -295,6 +301,8 @@ impl Browser {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         theme::install(&cc.egui_ctx);
         let mut browser = Self::with_handle(Handle::start(default_data_dir()));
+        let ctx = cc.egui_ctx.clone();
+        browser.handle.set_waker(move || ctx.request_repaint());
         browser.process_stats = process_stats::ProcessStats::start();
         browser
     }
@@ -373,6 +381,9 @@ impl Browser {
             selection: HashSet::new(),
             anchor: None,
             article_split: 0.56,
+            key_cursor: None,
+            key_moved_at: None,
+            article_viewport: (0.0, 0.0),
             posts_loading: false,
             append_posts: false,
             posts_full: false,
@@ -427,7 +438,7 @@ impl eframe::App for Browser {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         ui.ctx().set_zoom_factor(self.preferences_applied.ui_scale);
         self.pump(ui.ctx());
-        ui.ctx().request_repaint_after(Duration::from_millis(80));
+        ui.ctx().request_repaint_after(self.poll_interval());
         if self.preview_post.is_some() && ui.input(|input| input.key_pressed(egui::Key::Escape)) {
             self.preview_post = None;
         }
@@ -469,6 +480,19 @@ impl eframe::App for Browser {
         self.groups_window(ui.ctx());
         self.group_layouts_window(ui.ctx());
         self.options_window(ui.ctx());
+    }
+}
+
+impl Browser {
+    /// Worker events wake the interface themselves. Polling only covers work
+    /// that reports through local channels or timers: image decodes, library
+    /// scans, queued group-list requests and the once-a-second process sample.
+    fn poll_interval(&self) -> Duration {
+        let local_work = !self.decoding.is_empty()
+            || self.library.loading()
+            || self.group_fetching.is_some()
+            || !self.group_fetches.is_empty();
+        Duration::from_millis(if local_work { 80 } else { 500 })
     }
 }
 

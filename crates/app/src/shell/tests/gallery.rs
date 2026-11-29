@@ -88,8 +88,47 @@ fn paint(
     }
 }
 
+/// Two columns and exactly two rows of cards; the third row exists only as
+/// virtual overscan below the viewport.
+const TWO_ROWS: egui::Vec2 = egui::vec2(500.0, 440.0);
+
 fn render(ctx: &egui::Context, browser: &mut Browser, offset: f32) -> HashSet<i64> {
-    paint(ctx, browser, offset, egui::vec2(500.0, 500.0)).titles
+    paint(ctx, browser, offset, TWO_ROWS).titles
+}
+
+#[test]
+fn thumbnails_cover_similar_shapes_and_letterbox_extreme_ones() {
+    let frame = egui::Rect::from_min_size(egui::pos2(10.0, 20.0), egui::vec2(300.0, 200.0));
+    let whole = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
+    let placement = crate::shell::gallery::thumb_placement;
+
+    // Same shape: the whole image fills the frame.
+    assert_eq!(placement(egui::vec2(600.0, 400.0), frame), (frame, whole));
+
+    // 16:9 into 3:2 crops the sides evenly and keeps the full height.
+    let (rect, uv) = placement(egui::vec2(1600.0, 900.0), frame);
+    assert_eq!(rect, frame);
+    assert_eq!((uv.top(), uv.bottom()), (0.0, 1.0));
+    assert!((uv.left() - (1.0 - uv.right())).abs() < 1e-6);
+    assert!((uv.width() - 1.5 / (16.0 / 9.0)).abs() < 1e-5);
+
+    // 4:3 into 3:2 crops top and bottom instead.
+    let (rect, uv) = placement(egui::vec2(800.0, 600.0), frame);
+    assert_eq!(rect, frame);
+    assert_eq!((uv.left(), uv.right()), (0.0, 1.0));
+    assert!((uv.height() - (4.0 / 3.0) / 1.5).abs() < 1e-5);
+
+    // A panorama or a tall scan would lose too much: show all of it instead.
+    for size in [egui::vec2(3000.0, 600.0), egui::vec2(400.0, 1200.0)] {
+        let (rect, uv) = placement(size, frame);
+        assert_eq!(uv, whole);
+        assert!(frame.contains_rect(rect));
+        assert!((rect.width() / rect.height() - size.x / size.y).abs() < 1e-3);
+        assert_eq!(rect.center(), frame.center());
+    }
+
+    // Degenerate sizes never divide by zero.
+    assert_eq!(placement(egui::vec2(0.0, 10.0), frame), (frame, whole));
 }
 
 #[test]
@@ -114,7 +153,7 @@ fn gallery_scroll_requests_visible_tiles_and_releases_old_pending_without_refetc
     );
     browser.media_progress.insert(2, (100, 1024));
 
-    let row_height = paint(&ctx, &mut browser, 0.0, egui::vec2(500.0, 500.0)).row_height;
+    let row_height = paint(&ctx, &mut browser, 0.0, TWO_ROWS).row_height;
     let scrolled = render(&ctx, &mut browser, row_height * 20.0 + 4.0);
     assert_eq!(scrolled, HashSet::from([41, 42, 43, 44]));
     assert_eq!(browser.media_pending, scrolled);

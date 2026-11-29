@@ -74,7 +74,7 @@ impl Browser {
         );
         ui.horizontal(|ui| {
             label(ui, "Port");
-            ui.add(egui::TextEdit::singleline(&mut self.form.port).desired_width(76.0));
+            ui.add(text_field(&mut self.form.port, "").desired_width(64.0));
         });
         ui.horizontal(|ui| {
             label(ui, "Security");
@@ -259,10 +259,9 @@ fn row(ui: &mut egui::Ui, name: &str, value: &mut String, password: bool, hint: 
     ui.horizontal(|ui| {
         label(ui, name);
         ui.add(
-            egui::TextEdit::singleline(value)
+            text_field(value, hint)
                 .password(password)
-                .hint_text(hint)
-                .desired_width(ui.available_width()),
+                .desired_width(f32::INFINITY),
         );
     });
 }
@@ -270,7 +269,7 @@ fn row(ui: &mut egui::Ui, name: &str, value: &mut String, password: bool, hint: 
 fn number_row(ui: &mut egui::Ui, name: &str, value: &mut String, hint: &str) {
     ui.horizontal(|ui| {
         label(ui, name);
-        ui.add(egui::TextEdit::singleline(value).desired_width(76.0));
+        ui.add(text_field(value, "").desired_width(64.0));
         ui.add(egui::Label::new(egui::RichText::new(hint).size(12.0).color(theme::DIM)).wrap());
     });
 }

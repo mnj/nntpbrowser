@@ -360,6 +360,7 @@ fn article_loading_error_only_releases_the_matching_query_and_cursor() {
 mod errors;
 mod gallery;
 mod header_cancel;
+mod keys;
 mod library;
 mod options;
 mod speeds;

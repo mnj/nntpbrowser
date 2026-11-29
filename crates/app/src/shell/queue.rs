@@ -43,27 +43,19 @@ impl Browser {
                 (DownloadsTab::Active, "Transfers", pending),
                 (DownloadsTab::Completed, "Completed", completed),
             ] {
-                if ui
-                    .selectable_label(state.tab == tab, format!("{label}  {count}"))
-                    .clicked()
-                {
+                if segment(ui, &format!("{label}  {count}"), state.tab == tab) {
                     state.tab = tab;
                 }
             }
             ui.add_space(12.0);
-            ui.add(
-                egui::TextEdit::singleline(&mut state.search)
-                    .hint_text("Search downloads…")
-                    .desired_width(200.0),
-            );
+            ui.add(text_field(&mut state.search, "Search downloads…").desired_width(220.0));
         });
         ui.add_space(12.0);
         if state.import_open {
             theme::card().show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.add(
-                        egui::TextEdit::singleline(&mut self.nzb_path)
-                            .hint_text("Path to an .nzb file…")
+                        text_field(&mut self.nzb_path, "Path to an .nzb file…")
                             .desired_width((ui.available_width() - 120.0).max(80.0)),
                     );
                     if primary(ui, "Import") {

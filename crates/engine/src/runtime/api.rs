@@ -2,7 +2,7 @@
 
 use super::{run_worker, set_dir_mode};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex, OnceLock};
 use store::{GroupRow, NewServer, ServerRow};
 use tokio::sync::mpsc::UnboundedReceiver;
 
@@ -293,10 +293,13 @@ pub enum Event {
     },
 }
 
+type Waker = Box<dyn Fn() + Send + Sync>;
+
 pub struct Handle {
     cmd: crossbeam_channel::Sender<Command>,
     events: Mutex<UnboundedReceiver<Event>>,
     data_dir: PathBuf,
+    waker: Arc<OnceLock<Waker>>,
 }
 
 impl Handle {
@@ -305,20 +308,48 @@ impl Handle {
         let _ = std::fs::create_dir_all(&data_dir);
         set_dir_mode(&data_dir);
         let (cmd_tx, cmd_rx) = crossbeam_channel::unbounded();
+        let (worker_tx, mut worker_rx) = tokio::sync::mpsc::unbounded_channel();
         let (evt_tx, evt_rx) = tokio::sync::mpsc::unbounded_channel();
+        let waker: Arc<OnceLock<Waker>> = Arc::new(OnceLock::new());
+        let wake = waker.clone();
         let dir = data_dir.clone();
         std::thread::spawn(move || {
             let runtime = tokio::runtime::Builder::new_multi_thread()
                 .enable_all()
                 .build()
                 .expect("tokio runtime");
-            runtime.block_on(run_worker(dir, cmd_rx, evt_tx));
+            // Forward worker events to the frontend and wake it once per
+            // burst, so the interface repaints on events instead of polling.
+            runtime.spawn(async move {
+                while let Some(event) = worker_rx.recv().await {
+                    if evt_tx.send(event).is_err() {
+                        return;
+                    }
+                    while let Ok(event) = worker_rx.try_recv() {
+                        if evt_tx.send(event).is_err() {
+                            return;
+                        }
+                    }
+                    if let Some(wake) = wake.get() {
+                        wake();
+                    }
+                }
+            });
+            runtime.block_on(run_worker(dir, cmd_rx, worker_tx));
         });
         Self {
             cmd: cmd_tx,
             events: Mutex::new(evt_rx),
             data_dir,
+            waker,
         }
+    }
+
+    /// Register a callback invoked after new events become available to
+    /// [`Handle::poll`]. It runs on a worker thread, must not block, and can
+    /// be set once; later calls are ignored.
+    pub fn set_waker(&self, wake: impl Fn() + Send + Sync + 'static) {
+        let _ = self.waker.set(Box::new(wake));
     }
 
     pub fn send(&self, command: Command) {

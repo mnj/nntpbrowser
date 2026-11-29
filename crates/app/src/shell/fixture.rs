@@ -6,6 +6,10 @@ mod tooltips;
 impl Browser {
     pub fn preview(cc: &eframe::CreationContext<'_>, view: &str) -> Self {
         theme::install(&cc.egui_ctx);
+        // Screenshots are taken after a fixed number of passes; dialogs must
+        // not still be fading in.
+        cc.egui_ctx
+            .all_styles_mut(|style| style.animation_time = 0.0);
         let dir =
             std::env::temp_dir().join(format!("nntpbrowser-ui-preview-{}", std::process::id()));
         let mut browser = Self::with_handle(Handle::start(dir));

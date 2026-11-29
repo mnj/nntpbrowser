@@ -15,6 +15,19 @@ pub fn format_bytes(n: i64) -> String {
     }
 }
 
+/// Decimal count with thousands separators: `81,664,620`.
+pub fn format_count(n: u64) -> String {
+    let digits = n.to_string();
+    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
+    for (index, digit) in digits.chars().enumerate() {
+        if index > 0 && (digits.len() - index).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(digit);
+    }
+    out
+}
+
 pub fn age(unix: i64, now: i64) -> String {
     if unix <= 0 {
         return "unknown date".into();
@@ -109,6 +122,14 @@ pub fn scrub(text: &str, secrets: &[impl AsRef<str>]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn counts_group_thousands() {
+        assert_eq!(format_count(0), "0");
+        assert_eq!(format_count(999), "999");
+        assert_eq!(format_count(1_000), "1,000");
+        assert_eq!(format_count(81_664_620), "81,664,620");
+    }
 
     #[test]
     fn bytes_and_age_and_columns() {

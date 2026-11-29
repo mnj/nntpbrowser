@@ -137,18 +137,22 @@ impl Browser {
         ui.add_space(4.0);
         ui.label(egui::RichText::new("Download directory").size(14.0));
         ui.add(
-            egui::TextEdit::singleline(&mut self.preferences.downloads_dir)
-                .hint_text("Default: data directory / downloads")
-                .desired_width(ui.available_width()),
+            text_field(
+                &mut self.preferences.downloads_dir,
+                "Default: data directory / downloads",
+            )
+            .desired_width(f32::INFINITY),
         );
         ui.label(theme::dim(
             "Applies to new saves and downloads. Existing jobs keep their current destination.",
         ));
         ui.label(egui::RichText::new("Data directory").size(14.0));
         ui.add(
-            egui::TextEdit::singleline(&mut self.preferences.data_dir)
-                .hint_text("Default platform data directory")
-                .desired_width(ui.available_width()),
+            text_field(
+                &mut self.preferences.data_dir,
+                "Default platform data directory",
+            )
+            .desired_width(f32::INFINITY),
         );
         ui.label(theme::dim(
             "Data directory applies after restart; existing data remains in the current folder.",

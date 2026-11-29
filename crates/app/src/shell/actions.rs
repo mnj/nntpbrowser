@@ -21,6 +21,7 @@ impl Browser {
         self.article_error = None;
         self.selection.clear();
         self.anchor = None;
+        self.key_cursor = None;
         self.posts_full = false;
         self.posts_loading = false;
         self.append_posts = false;
@@ -117,6 +118,7 @@ impl Browser {
     }
 
     pub(super) fn focus_post(&mut self, post_id: i64) {
+        self.key_cursor = None;
         if self.open_post != Some(post_id) {
             self.open_post = Some(post_id);
             self.files.clear();
