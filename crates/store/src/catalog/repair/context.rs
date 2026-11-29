@@ -1,6 +1,14 @@
 use super::*;
 
 impl Catalog {
+    /// Cheap existence test for callers that do not need the scan ranges.
+    pub fn has_recovery_context(&self, job_id: i64) -> Result<bool, Error> {
+        self.lock()
+            .prepare_cached("SELECT EXISTS(SELECT 1 FROM job_recovery WHERE job_id=?1)")?
+            .query_row([job_id], |row| row.get(0))
+            .map_err(Error::from)
+    }
+
     pub fn recovery_context(&self, job_id: i64) -> Result<Option<JobRecoveryContext>, Error> {
         let conn = self.lock();
         let context = conn.query_row(

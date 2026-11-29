@@ -20,6 +20,7 @@ mod downloads;
 mod ensure_headers;
 mod finalize;
 mod header_wait;
+mod job_events;
 mod manage_downloads;
 mod media;
 mod previews;
@@ -47,6 +48,8 @@ struct Worker {
     transfers: tokio::task::JoinSet<scheduler::WindowResult>,
     in_flight: HashMap<i64, (i64, u64)>,
     transfer_generation: HashMap<i64, u64>,
+    schedule: scheduler::Schedule,
+    job_feed: job_events::JobFeed,
     preview_context: u64,
     preview_tasks: tokio::task::JoinSet<ram::PreviewResult>,
     preview_active: HashMap<tokio::task::Id, ram::ActivePreview>,
@@ -105,6 +108,8 @@ async fn run_worker(data_dir: PathBuf, cmd_rx: Receiver<Command>, evt: Unbounded
         transfers: tokio::task::JoinSet::new(),
         in_flight: HashMap::new(),
         transfer_generation: HashMap::new(),
+        schedule: Default::default(),
+        job_feed: Default::default(),
         preview_context: 0,
         preview_tasks: tokio::task::JoinSet::new(),
         preview_active: HashMap::new(),
@@ -121,6 +126,7 @@ async fn run_worker(data_dir: PathBuf, cmd_rx: Receiver<Command>, evt: Unbounded
     };
     worker.stop_legacy_media_jobs();
     worker.cleanup_completed_uu_stages();
+    worker.check_runnable_jobs_for_completion();
     worker.emit_servers();
     worker.emit_jobs();
     loop {
@@ -281,12 +287,6 @@ impl Worker {
                 let _ = self.evt.send(Event::GroupRows { server_id, groups });
             }
             Err(err) => self.notice(format!("groups: {err}")),
-        }
-    }
-
-    fn emit_jobs(&self) {
-        if let Ok(jobs) = self.catalog.list_jobs() {
-            let _ = self.evt.send(Event::Jobs(jobs));
         }
     }
 

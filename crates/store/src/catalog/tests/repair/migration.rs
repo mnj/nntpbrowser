@@ -14,7 +14,7 @@ fn version_two_migration_and_restart_keep_requested_candidates_and_paused_jobs()
             .lock()
             .query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))
             .unwrap(),
-        3
+        4
     );
     let id = job(&catalog, &[segment("data.bin", 1, "data@test")]);
     catalog.set_recovery_context(id, &context()).unwrap();

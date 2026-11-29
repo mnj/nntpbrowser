@@ -18,16 +18,11 @@ impl Worker {
         let _ = self.catalog.set_job_state(id, "failed", Some(&error));
         self.emit_jobs();
         self.notice(format!("job {id} failed: {error}"));
-        if let Ok(jobs) = self.catalog.list_jobs() {
-            if let Some(job) = jobs
-                .iter()
-                .find(|job| job.id == id && self.media_job_limit(job).is_some())
-            {
-                if let Some(post_id) = job.post_id {
-                    let _ = self
-                        .evt
-                        .send(super::Event::MediaCacheFailed { post_id, error });
-                }
+        if let Ok(Some(job)) = self.catalog.job_by_id(id) {
+            if let Some(post_id) = job.post_id.filter(|_| self.media_job_limit(&job).is_some()) {
+                let _ = self
+                    .evt
+                    .send(super::Event::MediaCacheFailed { post_id, error });
             }
         }
     }
@@ -101,15 +96,10 @@ impl Worker {
         *generation = generation.wrapping_add(1);
         self.paused.remove(&id);
         self.cancelled.remove(&id);
-        if let Ok(segments) = self.catalog.segments_for_job(id) {
-            for segment in segments
-                .iter()
-                .filter(|segment| matches!(segment.state.as_str(), "failed" | "missing"))
-            {
-                let _ = self.catalog.set_segment_state(segment.id, "pending", None);
-            }
-        }
+        let _ = self.catalog.retry_unfinished_segments(id);
         let _ = self.catalog.set_job_state(id, "queued", None);
+        // A resumed job with nothing left to fetch still needs finalizing.
+        self.schedule.settled.insert(id);
         self.emit_jobs();
     }
 

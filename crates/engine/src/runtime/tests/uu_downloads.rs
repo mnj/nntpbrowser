@@ -82,11 +82,25 @@ async fn uu_finalization_is_repeatable_and_stages_survive_until_done() {
     let job = worker.catalog.job_by_id(id).unwrap().unwrap();
     let segments = worker.catalog.segments_for_job(id).unwrap();
     worker
-        .stage_uu_segment(&job, &segments[1], 0, b"!00``\n`\nend\n")
+        .stage_uu_segment(&job, &segments[1], b"!00``\n`\nend\n")
         .unwrap();
     worker
-        .stage_uu_segment(&job, &segments[0], 0, b"begin 644 file.bin\n#0V%T\n")
+        .stage_uu_segment(&job, &segments[0], b"begin 644 file.bin\n#0V%T\n")
         .unwrap();
+    // The scheduler records staged fragments with their pipeline window.
+    let staged = segments
+        .iter()
+        .map(|segment| store::TransferResult {
+            job_id: id,
+            segment_id: segment.id,
+            outcome: store::TransferOutcome::Written {
+                server_id: Some(0),
+                bounds: None,
+                bytes: 0,
+            },
+        })
+        .collect::<Vec<_>>();
+    worker.catalog.apply_transfer_results(&staged).unwrap();
     for _ in 0..3 {
         let job = worker.catalog.job_by_id(id).unwrap().unwrap();
         let segments = worker.catalog.segments_for_job(id).unwrap();
