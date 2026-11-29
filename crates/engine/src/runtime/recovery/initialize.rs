@@ -85,9 +85,8 @@ impl Worker {
     ) -> Result<(), String> {
         if self
             .catalog
-            .recovery_context(job.id)
+            .has_recovery_context(job.id)
             .map_err(|e| e.to_string())?
-            .is_some()
         {
             return Ok(());
         }

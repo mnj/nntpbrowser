@@ -59,4 +59,5 @@ mod jobs;
 mod posts;
 mod repair;
 mod servers;
+mod transfers;
 mod unsubscribe;

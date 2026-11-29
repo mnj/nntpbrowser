@@ -227,6 +227,8 @@ fn fixture_worker() -> (Worker, UnboundedReceiver<Event>) {
             transfers: tokio::task::JoinSet::new(),
             in_flight: HashMap::new(),
             transfer_generation: HashMap::new(),
+            schedule: Default::default(),
+            job_feed: Default::default(),
             preview_context: 0,
             preview_tasks: tokio::task::JoinSet::new(),
             preview_active: HashMap::new(),
@@ -285,3 +287,5 @@ mod ram_names;
 mod unsubscribe;
 
 mod ram_uuencode;
+
+mod queue_scaling;

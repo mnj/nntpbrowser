@@ -205,7 +205,7 @@ impl Catalog {
     }
 }
 
-fn job_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<JobRow> {
+pub(super) fn job_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<JobRow> {
     Ok(JobRow {
         id: row.get(0)?,
         post_id: row.get(1)?,
@@ -220,7 +220,7 @@ fn job_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<JobRow> {
     })
 }
 
-fn segment_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<SegmentRow> {
+pub(super) fn segment_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<SegmentRow> {
     Ok(SegmentRow {
         id: row.get(0)?,
         job_id: row.get(1)?,

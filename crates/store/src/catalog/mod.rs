@@ -19,11 +19,13 @@ mod repair;
 mod repair_types;
 mod schema;
 mod thumbs;
+mod transfers;
 mod types;
 mod unsubscribe;
 
 pub use repair_types::*;
 use schema::prepare;
+pub use transfers::{TransferOutcome, TransferResult};
 pub use types::*;
 
 pub struct Catalog {

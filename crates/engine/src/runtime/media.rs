@@ -175,17 +175,8 @@ impl Worker {
         }
         let prior = self
             .catalog
-            .segments_for_job(job.id)
-            .map_err(|err| err.to_string())?
-            .iter()
-            .filter(|other| {
-                other.id != segment.id
-                    && other.filename == segment.filename
-                    && other.state == "written"
-            })
-            .fold(0u64, |sum, other| {
-                sum.saturating_add(other.end.saturating_sub(other.begin).max(0) as u64)
-            });
+            .written_file_bytes(job.id, &segment.filename, segment.id)
+            .map_err(|err| err.to_string())?;
         if prior.saturating_add(part.data.len() as u64) > cap {
             return Err("media parts exceed the cache limit".into());
         }
