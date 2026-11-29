@@ -155,7 +155,17 @@ async fn job_progress_events_are_coalesced_while_transitions_stay_prompt() {
         .filter(|(state, bytes)| state == "fetching" && *bytes > 0)
         .collect::<Vec<_>>();
     assert!(!progress.is_empty(), "{seen:?}");
-    assert!(progress.iter().all(|(_, bytes)| *bytes < PARTS * 4));
+    // Byte progress never runs backwards or past the total. Reaching the total
+    // while still "fetching" is legitimate: the progress timer can publish the
+    // last window just before the job leaves that state.
+    assert!(
+        seen.windows(2).all(|pair| pair[0].1 <= pair[1].1),
+        "{seen:?}"
+    );
+    assert!(
+        progress.iter().all(|(_, bytes)| *bytes <= PARTS * 4),
+        "{seen:?}"
+    );
     // Progress is paced by the 250 ms interval, not by the 48 completed parts.
     let allowed = 2 + elapsed.as_millis() as usize / 250;
     assert!(progress.len() <= allowed, "{elapsed:?}: {seen:?}");

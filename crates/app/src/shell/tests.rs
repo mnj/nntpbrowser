@@ -11,6 +11,15 @@ pub(super) fn browser() -> Browser {
     Browser::with_handle(Handle::start(dir))
 }
 
+/// Whether the decode for a replaced thumbnail was dispatched.
+///
+/// It runs on its own thread against a fixture path that does not exist, so
+/// it can fail and be collected within the same `pump_pixels` drain that
+/// started it. Still decoding and already failed both prove the dispatch.
+pub(super) fn replacement_decode_started(browser: &Browser, key: &str) -> bool {
+    browser.decoding.contains(key) || browser.decode_failed.contains(key)
+}
+
 fn post(id: i64, group_id: i64) -> PostRow {
     PostRow {
         id,
@@ -326,7 +335,7 @@ fn a_new_thumbnail_recovers_decode_failure_and_defers_stale_pixels() {
     browser.pump_pixels(&egui::Context::default());
     assert!(!browser.textures.contains_key(&key));
     assert!(!browser.decode_refresh.contains_key(&key));
-    assert!(browser.decoding.contains(&key));
+    assert!(replacement_decode_started(&browser, &key));
 }
 
 #[test]

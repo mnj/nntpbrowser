@@ -80,13 +80,18 @@ impl Browser {
     /// Opening an article reads its body from the server, so a held key only
     /// moves the highlight and the article opens once the keys settle.
     fn article_keys(&mut self, ui: &egui::Ui, ids: &[i64]) -> Option<usize> {
-        const SETTLE: Duration = Duration::from_millis(180);
+        // Seconds on the frame clock, so the timing is exact under test and
+        // unaffected by how long a frame takes to draw.
+        const SETTLE: f64 = 0.18;
+        const HELD: f64 = 0.25;
+        let now = ui.input(|input| input.time);
         if let (Some(id), Some(at)) = (self.key_cursor, self.key_moved_at) {
-            if at.elapsed() >= SETTLE {
+            if now - at >= SETTLE {
                 self.anchor = Some(id);
                 self.focus_post(id);
             } else {
-                ui.ctx().request_repaint_after(SETTLE - at.elapsed());
+                ui.ctx()
+                    .request_repaint_after(Duration::from_secs_f64(SETTLE - (now - at)));
             }
         }
         let blocked = self.options_open
@@ -137,13 +142,12 @@ impl Browser {
             }
         }
         let row = target.filter(|row| Some(*row) != current)?;
-        let held = self
-            .key_moved_at
-            .is_some_and(|at| at.elapsed() < Duration::from_millis(250));
-        self.key_moved_at = Some(Instant::now());
+        let held = self.key_moved_at.is_some_and(|at| now - at < HELD);
+        self.key_moved_at = Some(now);
         if held {
             self.key_cursor = Some(ids[row]);
-            ui.ctx().request_repaint_after(SETTLE);
+            ui.ctx()
+                .request_repaint_after(Duration::from_secs_f64(SETTLE));
         } else {
             self.anchor = Some(ids[row]);
             self.focus_post(ids[row]);

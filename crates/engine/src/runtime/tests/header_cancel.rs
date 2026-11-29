@@ -1,4 +1,24 @@
 use super::*;
+
+/// Wait for a cancelled fetch to close its socket.
+///
+/// Cancellation drops the socket without draining it. If response bytes are
+/// still unread in the client's receive buffer, the peer sees a connection
+/// reset instead of end-of-stream; which one arrives depends on how much the
+/// client had read when the cancel landed. Both mean the socket closed. Any
+/// further data from the client is still a failure.
+async fn closed_by_client(sock: &mut tokio::net::TcpStream) {
+    let mut byte = [0];
+    match sock.read(&mut byte).await {
+        Ok(0) => {}
+        Err(error)
+            if matches!(
+                error.kind(),
+                std::io::ErrorKind::ConnectionReset | std::io::ErrorKind::ConnectionAborted
+            ) => {}
+        other => panic!("cancelled socket must close without sending more: {other:?}"),
+    }
+}
 use tokio::io::AsyncReadExt;
 
 fn assert_cancelled(events: &mut tokio::sync::mpsc::UnboundedReceiver<Event>, gid: i64) {
@@ -78,8 +98,7 @@ async fn cancellation_interrupts_connect_and_group_waits_and_discards_the_socket
                     assert_eq!(read_line(&mut sock).await, "GROUP alt.test");
                 }
                 started.lock().unwrap().take().unwrap().send(()).unwrap();
-                let mut byte = [0];
-                assert_eq!(sock.read(&mut byte).await.unwrap(), 0);
+                closed_by_client(&mut sock).await;
                 closed.lock().unwrap().take().unwrap().send(()).unwrap();
             }
         })
@@ -139,12 +158,17 @@ async fn cancellation_keeps_completed_windows_discards_the_tail_and_resumes_miss
                 assert_eq!(read_line(&mut sock).await, "OVER 1-20000");
                 write_overview(&mut sock, 1, 20000, true).await;
             }
-            assert_eq!(read_line(&mut sock).await, "OVER 20001-20010");
+            // The client asks for the tail only after it has parsed and stored
+            // the 20,000-header window (about 1.4 s in a debug build, over 3 s
+            // on a loaded machine), so this wait is deliberately generous.
+            assert_eq!(
+                read_line_within(&mut sock, Duration::from_secs(15)).await,
+                "OVER 20001-20010"
+            );
             if round == 0 {
                 write_overview(&mut sock, 20001, 20002, false).await;
                 blocked.lock().unwrap().take().unwrap().send(()).unwrap();
-                let mut byte = [0];
-                assert_eq!(sock.read(&mut byte).await.unwrap(), 0);
+                closed_by_client(&mut sock).await;
                 closed.lock().unwrap().take().unwrap().send(()).unwrap();
             } else {
                 write_overview(&mut sock, 20001, 20010, true).await;
@@ -173,7 +197,7 @@ async fn cancellation_keeps_completed_windows_discards_the_tail_and_resumes_miss
             .expect("cancelled overview socket must close promptly")
             .unwrap();
     };
-    tokio::time::timeout(Duration::from_secs(10), async {
+    tokio::time::timeout(Duration::from_secs(30), async {
         tokio::join!(worker.fetch_headers(gid, None), cancel);
     })
     .await
@@ -228,8 +252,7 @@ async fn cancellation_interrupts_a_partial_binary_xzver_response() {
             // A valid zlib prefix without its compressed payload or EOF.
             write_all(&mut sock, b"224 overview\r\n\x78\x01").await;
             started.lock().unwrap().take().unwrap().send(()).unwrap();
-            let mut byte = [0];
-            assert_eq!(sock.read(&mut byte).await.unwrap(), 0);
+            closed_by_client(&mut sock).await;
             closed.lock().unwrap().take().unwrap().send(()).unwrap();
         }
     })

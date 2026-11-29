@@ -246,7 +246,8 @@ pub struct Browser {
     article_split: f32,
     /// Row reached by held arrow keys; opened once the keys settle.
     key_cursor: Option<i64>,
-    key_moved_at: Option<Instant>,
+    /// Frame-clock time (`egui` input time, seconds) of the last key move.
+    key_moved_at: Option<f64>,
     /// Last frame's article-list scroll offset and viewport height.
     article_viewport: (f32, f32),
     posts_loading: bool,

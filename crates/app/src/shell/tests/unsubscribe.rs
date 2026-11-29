@@ -109,6 +109,6 @@ fn fresh_thumbnail_after_id_reuse_replaces_old_inflight_decode_without_accepting
     browser.pump_pixels(&egui::Context::default());
     assert!(!browser.textures.contains_key("post:1"));
     assert!(!browser.decode_invalidated.contains("post:1"));
-    assert!(browser.decoding.contains("post:1"));
+    assert!(replacement_decode_started(&browser, "post:1"));
     assert!(!browser.decode_refresh.contains_key("post:1"));
 }

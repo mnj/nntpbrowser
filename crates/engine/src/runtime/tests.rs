@@ -96,10 +96,16 @@ where
 }
 
 async fn read_line(sock: &mut tokio::net::TcpStream) -> String {
+    read_line_within(sock, Duration::from_secs(3)).await
+}
+
+/// `read_line` with a caller-chosen patience, for commands the client only
+/// sends after slow local work such as storing a full header window.
+async fn read_line_within(sock: &mut tokio::net::TcpStream, patience: Duration) -> String {
     let mut buf = Vec::new();
     let mut byte = [0u8; 1];
     loop {
-        let n = match tokio::time::timeout(Duration::from_secs(3), sock.read(&mut byte)).await {
+        let n = match tokio::time::timeout(patience, sock.read(&mut byte)).await {
             Ok(Ok(0)) | Err(_) => return String::new(),
             Ok(Ok(_)) => 1,
             Ok(Err(_)) => return String::new(),
