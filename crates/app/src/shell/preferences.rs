@@ -10,6 +10,8 @@ pub(super) struct Preferences {
     pub(super) default_gallery: bool,
     pub(super) sidebar_open: bool,
     pub(super) gallery_auto: bool,
+    /// Preview the beginning of videos larger than the preview limit.
+    pub(super) preview_video_start: bool,
     pub(super) preview_limit_mib: u64,
     pub(super) preview_cache_mib: usize,
     pub(super) nntp_timeout_secs: u64,
@@ -25,6 +27,7 @@ impl Default for Preferences {
             default_gallery: false,
             sidebar_open: true,
             gallery_auto: true,
+            preview_video_start: true,
             preview_limit_mib: 10,
             preview_cache_mib: 64,
             nntp_timeout_secs: 8,

@@ -9,6 +9,9 @@ use store::{FileKind, JobRow, SegmentRow};
 pub(super) const MEDIA_CAP: u64 = 10 * 1024 * 1024;
 
 impl Worker {
+    /// Test-only: constructs a legacy disk media-cache job. No command reaches
+    /// this; Gallery previews stay in memory.
+    #[cfg(test)]
     pub(super) fn cache_media(&mut self, post_id: i64, max_bytes: u64) {
         self.emit_cached_media(post_id);
         let result = self.queue_media(post_id, max_bytes.min(MEDIA_CAP));
@@ -17,6 +20,7 @@ impl Worker {
         }
     }
 
+    #[cfg(test)]
     fn queue_media(&self, post_id: i64, cap: u64) -> Result<(), String> {
         if cap == 0 {
             return Err("media cache limit must be positive".into());
@@ -211,7 +215,6 @@ impl Worker {
                 return Err("media file is incomplete or exceeds the cache limit".into());
             }
         }
-        self.write_thumbs(Path::new(&job.dest_dir), job.post_id);
         self.catalog
             .set_job_progress(job.id, job.bytes_done, job.bytes_done)
             .map_err(|err| err.to_string())?;

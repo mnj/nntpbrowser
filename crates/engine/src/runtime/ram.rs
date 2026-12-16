@@ -29,12 +29,15 @@ pub(super) struct CachedMedia {
     post_id: i64,
     identity: Identity,
     bytes: Weak<[u8]>,
+    partial: bool,
 }
 
 pub(super) struct PreviewIntent {
     post_id: i64,
     generation: u64,
     max_bytes: u64,
+    /// Allow the beginning of a video larger than `max_bytes`.
+    partial_video: bool,
 }
 
 pub(super) struct PreviewRequest {
@@ -44,6 +47,8 @@ pub(super) struct PreviewRequest {
     size: u64,
     identity: Identity,
     segments: Vec<NewSegment>,
+    /// Fetch only these leading parts of a larger video.
+    partial: bool,
 }
 
 pub(super) struct PreviewResult {
@@ -88,6 +93,8 @@ impl Worker {
     pub(super) fn purge_group_previews(&mut self, post_ids: &std::collections::HashSet<i64>) {
         self.preview_cache
             .retain(|entry| !post_ids.contains(&entry.post_id));
+        self.binary_articles
+            .retain(|(post_id, _)| !post_ids.contains(post_id));
         self.preview_queue
             .retain(|intent| !post_ids.contains(&intent.post_id));
         self.preview_pending
@@ -144,7 +151,19 @@ impl Worker {
             .collect();
     }
 
+    /// Whole-file previews only; see [`Self::preview_media_with`].
+    #[cfg(test)]
     pub(super) fn preview_media(&mut self, post_id: i64, max_bytes: u64, generation: u64) {
+        self.preview_media_with(post_id, max_bytes, generation, false);
+    }
+
+    pub(super) fn preview_media_with(
+        &mut self,
+        post_id: i64,
+        max_bytes: u64,
+        generation: u64,
+        partial_video: bool,
+    ) {
         if !self.preview_is_wanted(post_id, generation)
             || self.preview_pending.contains(&(post_id, generation))
         {
@@ -165,6 +184,7 @@ impl Worker {
             post_id,
             generation,
             max_bytes,
+            partial_video,
         });
     }
 
@@ -199,6 +219,7 @@ impl Worker {
                                 post_id: request.post_id,
                                 identity: request.identity.clone(),
                                 bytes: Arc::downgrade(&bytes),
+                                partial: request.partial,
                             });
                             // The UI owns strong references. Never evict metadata for a live
                             // preview: Save must remain available while its bytes are visible.
@@ -209,6 +230,7 @@ impl Worker {
                                 generation: request.generation,
                                 name: request.identity.name,
                                 bytes,
+                                partial: request.partial,
                             });
                         }
                         Err(error) => {
@@ -293,7 +315,11 @@ impl Worker {
             if let Some(bytes) = self
                 .preview_cache
                 .iter()
-                .find(|entry| entry.post_id == post_id && entry.identity == request.identity)
+                .find(|entry| {
+                    entry.post_id == post_id
+                        && entry.identity == request.identity
+                        && entry.partial == request.partial
+                })
                 .and_then(|entry| entry.bytes.upgrade())
                 .filter(|bytes| bytes.len() as u64 <= request.cap)
             {
@@ -303,6 +329,7 @@ impl Worker {
                     generation,
                     name: request.identity.name,
                     bytes,
+                    partial: request.partial,
                 });
                 continue;
             }
@@ -351,6 +378,14 @@ impl Worker {
     ) -> Result<std::path::PathBuf, String> {
         if generation != self.preview_context {
             return Err("preview context changed; reopen this media before saving".into());
+        }
+        if self.preview_cache.iter().any(|entry| {
+            entry.post_id == post_id && entry.partial && entry.bytes.strong_count() > 0
+        }) {
+            return Err(
+                "only the beginning of this video is in memory; download the article for the whole file"
+                    .into(),
+            );
         }
         let request = self.prepare_preview(post_id, MAX_PREVIEW, generation)?;
         let bytes = self

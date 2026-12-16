@@ -25,6 +25,7 @@ async fn first_selection_downloads_exactly_latest_ten_thousand_with_initial_acti
         .unwrap();
     let gid = worker.catalog.subscribe(sid, "alt.test").unwrap();
     worker.on_command(Command::EnsureGroupHeaders(gid)).await;
+    worker.settle_headers().await;
     assert_eq!(worker.catalog.post_count(gid).unwrap(), 10_000);
     let results = std::iter::from_fn(|| events.try_recv().ok()).collect::<Vec<_>>();
     assert!(
@@ -88,6 +89,7 @@ async fn cached_ranges_avoid_network_even_when_catalog_and_filtered_views_are_em
     while events.try_recv().is_ok() {}
     for _ in 0..2 {
         worker.on_command(Command::EnsureGroupHeaders(gid)).await;
+        worker.settle_headers().await;
     }
     tokio::time::sleep(Duration::from_millis(30)).await;
     assert_eq!(hits.load(Ordering::SeqCst), 0);
@@ -116,6 +118,7 @@ async fn invalid_cache_manifest_and_unknown_group_emit_one_scoped_error_without_
         worker
             .on_command(Command::EnsureGroupHeaders(group_id))
             .await;
+        worker.settle_headers().await;
         let results = std::iter::from_fn(|| events.try_recv().ok()).collect::<Vec<_>>();
         assert_eq!(results.iter().filter(|event|matches!(event,Event::HeaderFetchFinished{group_id:id,error:Some(_)}if *id==group_id)).count(),1);
         assert_eq!(
@@ -150,6 +153,7 @@ async fn automatic_network_failure_keeps_progress_and_emits_only_one_completion(
         .unwrap();
     let gid = worker.catalog.subscribe(sid, "alt.test").unwrap();
     worker.on_command(Command::EnsureGroupHeaders(gid)).await;
+    worker.settle_headers().await;
     let results = std::iter::from_fn(|| events.try_recv().ok()).collect::<Vec<_>>();
     assert!(
         matches!(results.first(),Some(Event::HeaderProgress{group_id,total:0,..})if *group_id==gid)

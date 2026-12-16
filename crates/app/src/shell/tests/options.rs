@@ -14,13 +14,13 @@ fn header_fetch_failure_shows_its_diagnostic_and_never_cancels_another_group() {
         group_id: 2,
         error: Some("overview: different group failed".into()),
     });
-    assert!(browser.posts_loading);
+    assert!(browser.fetching_headers());
     assert_eq!(browser.notice, "Fetching headers…");
     browser.on_event(Event::HeaderFetchFinished {
         group_id: 1,
         error: Some("overview: authentication failed secret-reader-password".into()),
     });
-    assert!(!browser.posts_loading);
+    assert!(!browser.fetching_headers());
     assert!(browser.notice.contains("authentication failed"));
     assert!(!browser.notice.contains("secret-reader-password"));
 }
@@ -75,7 +75,7 @@ fn saving_a_new_disabled_server_preserves_the_checkbox_in_the_catalog_and_form()
 }
 
 #[test]
-fn header_progress_only_tracks_the_active_group_and_clears_after_its_failure() {
+fn header_progress_is_tracked_per_group_and_clears_after_its_failure() {
     let mut browser = browser();
     browser.groups = vec![group(1, 1), group(2, 2)];
     browser.pick_group(1, 1);
@@ -89,7 +89,8 @@ fn header_progress_only_tracks_the_active_group_and_clears_after_its_failure() {
         completed: 500,
         total: 601,
     });
-    assert_eq!(browser.header_progress.as_ref().unwrap().received, 0);
+    assert_eq!(browser.header_tasks[&1].received, 0);
+    assert_eq!(browser.header_tasks[&2].received, 500);
     browser.on_event(Event::HeaderProgress {
         group_id: 1,
         received: 200,
@@ -99,7 +100,7 @@ fn header_progress_only_tracks_the_active_group_and_clears_after_its_failure() {
         completed: 400,
         total: 991,
     });
-    let progress = browser.header_progress.as_ref().unwrap();
+    let progress = &browser.header_tasks[&1];
     assert_eq!(
         (
             progress.received,
@@ -114,11 +115,12 @@ fn header_progress_only_tracks_the_active_group_and_clears_after_its_failure() {
         group_id: 2,
         error: Some("timeout".into()),
     });
-    assert!(browser.header_progress.is_some() && browser.posts_loading);
+    assert!(browser.fetching_headers() && browser.header_tasks.len() == 1);
+    assert_ne!(browser.notice, "timeout");
     browser.on_event(Event::HeaderFetchFinished {
         group_id: 1,
         error: Some("overview: timeout".into()),
     });
-    assert!(browser.header_progress.is_none() && !browser.posts_loading);
+    assert!(browser.header_tasks.is_empty());
     assert_eq!(browser.notice, "overview: timeout");
 }

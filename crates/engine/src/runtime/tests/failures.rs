@@ -164,7 +164,8 @@ async fn missing_segments_and_failed_extraction_are_failed_jobs() {
 #[tokio::test]
 async fn failed_header_and_post_requests_keep_their_context() {
     let (mut worker, mut events) = fixture_worker();
-    worker.sync_group(42).await;
+    worker.on_command(Command::SyncGroup(42)).await;
+    worker.settle_headers().await;
     worker.fetch_headers(43, Some(0)).await;
     worker.load_posts(44, Some((100, 7)), "needle");
     let mut completed = Vec::new();

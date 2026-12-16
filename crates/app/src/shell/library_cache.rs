@@ -11,11 +11,14 @@ struct Source {
 struct Scan {
     generation: u64,
     items: Vec<LibItem>,
+    missing: HashSet<i64>,
 }
 
 pub(super) struct LibraryCache {
     pub(super) items: Arc<Vec<LibItem>>,
     pub(super) images: Arc<Vec<usize>>,
+    /// Finished downloads whose folder no longer exists on disk.
+    pub(super) missing: Arc<HashSet<i64>>,
     sources: Vec<Source>,
     generation: u64,
     inflight: Option<u64>,
@@ -30,6 +33,7 @@ impl Default for LibraryCache {
         Self {
             items: Arc::new(Vec::new()),
             images: Arc::new(Vec::new()),
+            missing: Arc::new(HashSet::new()),
             sources: Vec::new(),
             generation: 0,
             inflight: None,
@@ -73,9 +77,11 @@ impl LibraryCache {
         self.inflight = Some(generation);
         let tx = self.tx.clone();
         std::thread::spawn(move || {
+            let (items, missing) = scan(&sources);
             let _ = tx.send(Scan {
                 generation,
-                items: scan(&sources),
+                items,
+                missing,
             });
         });
     }
@@ -98,6 +104,7 @@ impl LibraryCache {
                         .collect(),
                 );
                 self.items = Arc::new(result.items);
+                self.missing = Arc::new(result.missing);
                 updated = true;
             }
             if let Some(sources) = self.pending.take() {
@@ -108,9 +115,16 @@ impl LibraryCache {
     }
 }
 
-fn scan(sources: &[Source]) -> Vec<LibItem> {
+fn scan(sources: &[Source]) -> (Vec<LibItem>, HashSet<i64>) {
     let mut items = std::collections::BTreeMap::new();
+    let mut missing = HashSet::new();
     for source in sources {
+        if matches!(std::fs::symlink_metadata(&source.path),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound)
+        {
+            missing.insert(source.id);
+            continue;
+        }
         let mut directories = vec![source.path.clone()];
         while let Some(directory) = directories.pop() {
             let Ok(entries) = std::fs::read_dir(directory) else {
@@ -157,5 +171,5 @@ fn scan(sources: &[Source]) -> Vec<LibItem> {
             }
         }
     }
-    items.into_values().collect()
+    (items.into_values().collect(), missing)
 }

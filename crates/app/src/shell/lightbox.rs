@@ -50,6 +50,10 @@ impl Browser {
             .media_memory
             .get(&current)
             .map(|preview| preview.name.clone());
+        let partial = self
+            .media_memory
+            .get(&current)
+            .is_some_and(|preview| preview.partial);
         let is_video = memory_name.as_ref().map_or_else(
             || {
                 cached_path.as_ref().map_or_else(
@@ -67,8 +71,8 @@ impl Browser {
             self.decode_later_scaled(full_key.clone(), path.clone(), 2048);
         }
         let thumb_key = format!("post:{current}");
-        if let Some(path) = self.thumb_paths.get(&current).cloned() {
-            self.decode_later(thumb_key.clone(), path);
+        if let Some(path) = cached_path.as_ref().filter(|_| !is_video) {
+            self.decode_later(thumb_key.clone(), path.clone());
         }
         let memory_key = self
             .media_memory
@@ -97,7 +101,7 @@ impl Browser {
                         if primary(ui, if is_video { "Open video" } else { "Open image" }) {
                             open_system(path);
                         }
-                    } else if memory_name.is_some() {
+                    } else if memory_name.is_some() && !partial {
                         if ui.add_enabled(!self.media_saving.contains(&current), egui::Button::new(egui::RichText::new(if is_video { "Save video" } else { "Save image" }).color(theme::INK)).fill(theme::ACCENT)).clicked() {
                             self.save_memory_preview(current);
                         }
@@ -131,8 +135,10 @@ impl Browser {
                 if is_video && cached_path.is_some() {
                     ui.label(theme::dim("Video saved. Open it in your video player."));
                 } else if memory_name.is_some() {
-                    ui.label(theme::dim(if is_video {
-                        "Temporary video preview. Save it to keep it and open it in your player."
+                    ui.label(theme::dim(if partial {
+                        "Only the beginning of this video is loaded, in memory. Play it from its Gallery tile, or download the article for the whole file."
+                    } else if is_video {
+                        "Temporary video preview. Play it from its Gallery tile, or save it to keep it."
                     } else {
                         "Temporary image preview · held in memory until evicted or the app closes."
                     }));
@@ -140,7 +146,7 @@ impl Browser {
                         ui.spinner();
                         ui.label(theme::dim("Preparing preview…"));
                     } else if !full_ready && is_video {
-                        ui.label(theme::dim("A poster is unavailable for this video. Save it to view it in your player."));
+                        ui.label(theme::dim("A poster is unavailable for this video."));
                     } else if !full_ready {
                         ui.label(theme::dim("This image cannot be displayed here. Save it to open it in your image viewer."));
                     }

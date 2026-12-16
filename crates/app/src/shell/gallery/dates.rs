@@ -48,55 +48,64 @@ impl DateFilter {
                 && self.until.is_none_or(|until| posted_at <= until))
     }
 
-    /// Preset picker, laid out inline in the caller's Gallery control row.
-    pub(in crate::shell) fn preset_controls(&mut self, ui: &mut egui::Ui, now: i64) {
-        let old_preset = self.preset;
-        ui.label(theme::dim("Posted"));
-        egui::ComboBox::from_id_salt("gallery-date-preset")
-            .width(132.0)
-            .selected_text(self.preset.label())
-            .show_ui(ui, |ui| {
-                for preset in [
-                    Preset::All,
-                    Preset::Today,
-                    Preset::Week,
-                    Preset::Month,
-                    Preset::Custom,
-                ] {
-                    ui.selectable_value(&mut self.preset, preset, preset.label());
+    /// Compact toolbar label; `None` while every date is shown.
+    pub(in crate::shell) fn label(&self) -> Option<String> {
+        match self.preset {
+            Preset::All => None,
+            Preset::Custom => Some(match (self.from, self.until) {
+                (Some(from), Some(until)) => {
+                    format!("{} – {}", day_label(from), day_label(until))
                 }
-            })
-            .response
-            .on_hover_text("Filter the whole cached group by posting date (UTC).");
-        if self.preset != old_preset {
-            self.apply_preset(now);
-        }
-        if (self.preset != Preset::All || self.error.is_some())
-            && ui
-                .button("Clear dates")
-                .on_hover_text("Show articles from all dates")
-                .clicked()
-        {
-            self.clear();
+                (Some(from), None) => format!("From {}", day_label(from)),
+                (None, Some(until)) => format!("Until {}", day_label(until)),
+                (None, None) => Preset::Custom.label().into(),
+            }),
+            preset => Some(preset.label().into()),
         }
     }
 
-    /// Custom-range inputs and validation errors, on their own rows.
-    pub(in crate::shell) fn custom_controls(&mut self, ui: &mut egui::Ui) {
+    /// Popup contents. Returns true when the applied bounds changed.
+    pub(in crate::shell) fn menu(&mut self, ui: &mut egui::Ui, now: i64) -> bool {
+        let before = self.bounds();
+        ui.set_min_width(248.0);
+        ui.label(theme::caption("POSTED (UTC)"));
+        for preset in [
+            Preset::All,
+            Preset::Today,
+            Preset::Week,
+            Preset::Month,
+            Preset::Custom,
+        ] {
+            if ui
+                .selectable_label(self.preset == preset, preset.label())
+                .clicked()
+                && self.preset != preset
+            {
+                self.preset = preset;
+                self.apply_preset(now);
+                if preset != Preset::Custom {
+                    ui.close();
+                }
+            }
+        }
         if self.preset == Preset::Custom {
+            ui.separator();
             let mut apply = false;
-            ui.horizontal_wrapped(|ui| {
-                dense(ui);
-                ui.label(theme::dim("From"));
-                let from =
-                    ui.add(text_field(&mut self.from_text, "YYYY-MM-DD").desired_width(104.0));
-                ui.label(theme::dim("To"));
-                let until =
-                    ui.add(text_field(&mut self.until_text, "YYYY-MM-DD").desired_width(104.0));
-                apply = ui.button("Apply dates").clicked()
-                    || ((from.lost_focus() || until.lost_focus())
-                        && ui.input(|input| input.key_pressed(egui::Key::Enter)));
-                ui.label(theme::dim("UTC · end date included"));
+            for (label, text) in [("From", &mut self.from_text), ("To", &mut self.until_text)] {
+                ui.horizontal(|ui| {
+                    ui.add_sized([44.0, 20.0], egui::Label::new(theme::dim(label)));
+                    let edit = ui.add(
+                        egui::TextEdit::singleline(text)
+                            .hint_text("YYYY-MM-DD")
+                            .desired_width(128.0),
+                    );
+                    apply |=
+                        edit.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
+                });
+            }
+            ui.horizontal(|ui| {
+                apply |= ui.button("Apply").clicked();
+                ui.label(theme::dim("End date included"));
             });
             if apply {
                 self.apply_custom();
@@ -105,6 +114,7 @@ impl DateFilter {
         if let Some(error) = &self.error {
             ui.label(egui::RichText::new(error).size(13.0).color(theme::DANGER));
         }
+        before != self.bounds()
     }
 
     fn apply_preset(&mut self, now: i64) {

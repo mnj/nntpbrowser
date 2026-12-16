@@ -242,6 +242,7 @@ async fn queued_intents_skip_obsolete_headers_and_reject_deferred_offscreen_requ
             post_id: 101,
             max_bytes: 1024,
             generation: 0,
+            partial_video: false,
         },
         Command::RetainPreviewMedia {
             post_ids: vec![102],
@@ -251,6 +252,7 @@ async fn queued_intents_skip_obsolete_headers_and_reject_deferred_offscreen_requ
             post_id: 102,
             max_bytes: 1024,
             generation: 0,
+            partial_video: false,
         },
     ] {
         commands.send(command).unwrap();
@@ -338,6 +340,7 @@ async fn visible_preview_starts_between_header_windows_using_the_same_pool() {
             post_id: id,
             max_bytes: 1024,
             generation: 0,
+            partial_video: false,
         })
         .unwrap();
     worker.fetch_headers(gid, None).await;

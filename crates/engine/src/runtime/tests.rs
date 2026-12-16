@@ -177,7 +177,7 @@ fn event_tag(event: &Event) -> String {
         ),
         Event::GroupSample { groups, .. } => format!("sample:{}", groups.len()),
         Event::Notice(text) => format!("notice:{text}"),
-        Event::Thumb { post_id, .. } => format!("thumb:{post_id}"),
+        Event::DownloadsPruned { removed } => format!("pruned:{removed}"),
         Event::MediaCached { post_id, .. } => format!("media:{post_id}"),
         Event::MediaCacheFailed { post_id, .. } => format!("media-failed:{post_id}"),
         Event::ArticleContent { post_id, .. } => format!("article:{post_id}"),
@@ -228,8 +228,7 @@ fn fixture_worker() -> (Worker, UnboundedReceiver<Event>) {
             pools: HashMap::new(),
             network_timeout_secs: 8,
             network_timeout_dirty: false,
-            active_header_fetch: None,
-            header_fetch_cancelled: false,
+            header_fetches: Default::default(),
             transfers: tokio::task::JoinSet::new(),
             in_flight: HashMap::new(),
             transfer_generation: HashMap::new(),
@@ -242,6 +241,7 @@ fn fixture_worker() -> (Worker, UnboundedReceiver<Event>) {
             preview_wanted: None,
             preview_pending: HashSet::new(),
             preview_cache: VecDeque::new(),
+            binary_articles: VecDeque::new(),
             paused: HashSet::new(),
             cancelled: HashSet::new(),
             cmd_rx,
@@ -271,17 +271,23 @@ fn fixture_server(port: u16) -> NewServer {
 
 mod ensure_headers;
 mod failures;
+mod header_background;
 mod header_cancel;
 mod headers;
 mod lifecycle;
 mod media;
 mod par2;
+mod progress_estimate;
 mod ram;
 mod ram_parallel;
 mod scheduler;
 mod uu_downloads;
 
 mod manage_downloads;
+mod missing_downloads;
+
+mod binary_articles;
+mod legacy_cache;
 
 mod telemetry;
 
@@ -290,6 +296,7 @@ mod article_cache;
 mod ram_visibility;
 
 mod ram_names;
+mod ram_partial;
 mod unsubscribe;
 
 mod ram_uuencode;

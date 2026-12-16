@@ -292,7 +292,7 @@ async fn real_overview_batch_retains_only_requested_articles_and_rejects_provide
         });
         pool.set_header_strategy(nntp::HeaderStrategy::Plain).await;
         pool.group("alt.test").await.unwrap();
-        let result = overview_batch(&pool, 10, 10).await;
+        let result = overview_batch(&pool, "alt.test", 10, 10).await;
         if mode == 1 {
             assert!(result.unwrap_err().contains("bounded header batch"));
         } else if mode == 2 {

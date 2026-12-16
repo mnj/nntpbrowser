@@ -24,7 +24,8 @@ pub struct Pool {
     metrics: Arc<metrics::Metrics>,
     connections: Arc<crate::connection_stats::Registry>,
     endpoint: ServerEndpoint,
-    header: Mutex<Option<Connection>>,
+    /// Idle header sockets; parallel group fetches each return theirs here.
+    header: Mutex<Vec<Connection>>,
     idle: Mutex<Vec<Connection>>,
     slots: Arc<Semaphore>,
     strategy: Mutex<HeaderStrategy>,
@@ -41,7 +42,7 @@ impl Pool {
             metrics: Arc::new(metrics::Metrics::default()),
             connections: Arc::new(crate::connection_stats::Registry::default()),
             endpoint,
-            header: Mutex::new(None),
+            header: Mutex::new(Vec::new()),
             idle: Mutex::new(Vec::new()),
             slots: Arc::new(Semaphore::new(slots)),
             strategy: Mutex::new(HeaderStrategy::Unknown),
@@ -115,8 +116,38 @@ impl Pool {
         *self.strategy.lock().await = strategy;
     }
 
+    /// Overview lines of the group last selected through [`Pool::group`].
+    /// Use [`Pool::fetch_group_overview`] when several groups share the pool.
     pub async fn fetch_overview<F>(
         &self,
+        first: u64,
+        last: u64,
+        on_line: F,
+    ) -> Result<HeaderStrategy, Error>
+    where
+        F: FnMut(OverviewLine) + Send,
+    {
+        let group = self.selected_group.lock().await.clone();
+        self.overview(group.as_deref(), first, last, on_line).await
+    }
+
+    /// Overview lines of `group`, whatever other requests select meanwhile.
+    pub async fn fetch_group_overview<F>(
+        &self,
+        group: &str,
+        first: u64,
+        last: u64,
+        on_line: F,
+    ) -> Result<HeaderStrategy, Error>
+    where
+        F: FnMut(OverviewLine) + Send,
+    {
+        self.overview(Some(group), first, last, on_line).await
+    }
+
+    async fn overview<F>(
+        &self,
+        group: Option<&str>,
         first: u64,
         last: u64,
         mut on_line: F,
@@ -126,7 +157,7 @@ impl Pool {
     {
         let _permit = self.acquire_slot().await?;
         let hint = *self.strategy.lock().await;
-        let mut conn = self.take_overview_header().await?;
+        let mut conn = self.take_overview_header(group).await?;
         let mut emitted = false;
         let result = conn
             .fetch_overview(first, last, hint, |line| {
@@ -137,7 +168,7 @@ impl Pool {
         match result {
             Ok(strategy) => {
                 *self.strategy.lock().await = strategy;
-                *self.header.lock().await = Some(conn);
+                self.header.lock().await.push(conn);
                 Ok(strategy)
             }
             Err(err)
@@ -147,19 +178,19 @@ impl Pool {
             {
                 drop(conn);
                 let mut conn = self.connect_new().await?;
-                self.restore_group(&mut conn).await?;
+                select_group(&mut conn, group).await?;
                 // A speculative extension must not keep a usable group from
                 // downloading. Start with a fresh, synchronized plain session.
                 let strategy = conn
                     .fetch_overview(first, last, HeaderStrategy::Plain, on_line)
                     .await?;
                 *self.strategy.lock().await = strategy;
-                *self.header.lock().await = Some(conn);
+                self.header.lock().await.push(conn);
                 Ok(strategy)
             }
             Err(err) => {
                 if reusable(&err) {
-                    *self.header.lock().await = Some(conn);
+                    self.header.lock().await.push(conn);
                 }
                 Err(err)
             }
@@ -189,19 +220,19 @@ impl Pool {
             .await;
         match result {
             Ok(()) => {
-                *self.header.lock().await = Some(conn);
+                self.header.lock().await.push(conn);
                 Ok(())
             }
             Err(err) if err.is_retryable_conn() && !emitted => {
                 drop(conn);
                 let mut conn = self.connect_new().await?;
                 conn.list_active_each(wildmat, on_group).await?;
-                *self.header.lock().await = Some(conn);
+                self.header.lock().await.push(conn);
                 Ok(())
             }
             Err(err) => {
                 if reusable(&err) {
-                    *self.header.lock().await = Some(conn);
+                    self.header.lock().await.push(conn);
                 }
                 Err(err)
             }
@@ -214,7 +245,7 @@ impl Pool {
         match conn.group(name).await {
             Ok(status) => {
                 *self.selected_group.lock().await = Some(name.to_owned());
-                *self.header.lock().await = Some(conn);
+                self.header.lock().await.push(conn);
                 Ok(status)
             }
             Err(err) if err.is_retryable_conn() => {
@@ -222,12 +253,12 @@ impl Pool {
                 let mut conn = self.connect_new().await?;
                 let status = conn.group(name).await?;
                 *self.selected_group.lock().await = Some(name.to_owned());
-                *self.header.lock().await = Some(conn);
+                self.header.lock().await.push(conn);
                 Ok(status)
             }
             Err(err) => {
                 if reusable(&err) {
-                    *self.header.lock().await = Some(conn);
+                    self.header.lock().await.push(conn);
                 }
                 Err(err)
             }
@@ -373,32 +404,50 @@ impl Pool {
     }
 
     async fn take_header(&self) -> Result<Connection, Error> {
-        if let Some(conn) = self.header.lock().await.take() {
+        if let Some(conn) = self.header.lock().await.pop() {
             return Ok(conn);
         }
         self.pop_or_connect().await
     }
 
-    async fn take_overview_header(&self) -> Result<Connection, Error> {
-        if let Some(conn) = self.header.lock().await.take() {
-            return Ok(conn);
+    /// A header socket with `group` selected, preferring one already on it.
+    async fn take_overview_header(&self, group: Option<&str>) -> Result<Connection, Error> {
+        let idle = {
+            let mut header = self.header.lock().await;
+            let matching = header
+                .iter()
+                .position(|conn| group.is_none() || conn.selected_group() == group);
+            match matching {
+                Some(index) => Some(header.swap_remove(index)),
+                None => header.pop(),
+            }
+        };
+        let mut conn = match idle {
+            Some(conn) => conn,
+            None => self.pop_or_connect().await?,
+        };
+        match select_group(&mut conn, group).await {
+            Ok(()) => Ok(conn),
+            Err(err) if err.is_retryable_conn() => {
+                // An idle socket may have been closed by the server.
+                drop(conn);
+                let mut conn = self.connect_new().await?;
+                select_group(&mut conn, group).await?;
+                Ok(conn)
+            }
+            Err(err) => {
+                if reusable(&err) {
+                    self.header.lock().await.push(conn);
+                }
+                Err(err)
+            }
         }
-        let mut conn = self.pop_or_connect().await?;
-        self.restore_group(&mut conn).await?;
-        Ok(conn)
-    }
-
-    async fn restore_group(&self, conn: &mut Connection) -> Result<(), Error> {
-        if let Some(name) = self.selected_group.lock().await.clone() {
-            conn.group(&name).await?;
-        }
-        Ok(())
     }
 
     async fn pop_or_connect(&self) -> Result<Connection, Error> {
         // Compressed header sockets cannot serve BODY. Close the idle header
         // before opening a download socket, including on one-slot servers.
-        self.header.lock().await.take();
+        self.header.lock().await.clear();
         if let Some(conn) = self.idle.lock().await.pop() {
             return Ok(conn);
         }
@@ -451,6 +500,14 @@ fn retain_completed(
     }
     output.extend((1..remaining).map(|_| Err(Error::Connect(message.clone()))));
     Ok(output)
+}
+
+/// `GROUP` is per-connection state, so check the socket rather than the pool.
+async fn select_group(conn: &mut Connection, group: Option<&str>) -> Result<(), Error> {
+    match group {
+        Some(name) if conn.selected_group() != group => conn.group(name).await.map(|_| ()),
+        _ => Ok(()),
+    }
 }
 
 fn reusable(err: &Error) -> bool {

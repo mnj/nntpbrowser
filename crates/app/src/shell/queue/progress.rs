@@ -35,7 +35,7 @@ impl JobProgress {
         } else if job.state == "done" {
             Some(1.0)
         } else {
-            byte_ratio(job.bytes_done, job.bytes_total)
+            transfer_ratio(job)
         };
         let detail = if job.state == "recovery_headers" {
             "Looking for matching article and repair headers".into()
@@ -45,6 +45,8 @@ impl JobProgress {
             "Files downloaded · processing".into()
         } else if let Some(ratio) = ratio {
             format!("{:.0}% transferred", ratio * 100.0)
+        } else if job.bytes_total > 0 {
+            "Still transferring · size was underestimated".into()
         } else {
             "Size unknown".into()
         };
@@ -136,7 +138,7 @@ impl AggregateProgress {
                 "failed" => failed += 1,
                 _ => continue,
             }
-            if job.bytes_total > 0 {
+            if job.bytes_total > 0 && !outran_estimate(job) {
                 total_bytes = total_bytes.saturating_add(job.bytes_total);
                 done_bytes = done_bytes.saturating_add(job.bytes_done.clamp(0, job.bytes_total));
             } else {
@@ -224,6 +226,22 @@ impl AggregateProgress {
             stages: stages.join(" · "),
             compact,
         }
+    }
+}
+
+/// A queued or transferring job that already reached its estimated size has
+/// an unreliable total: it must never read as 100% before its state changes.
+fn outran_estimate(job: &JobRow) -> bool {
+    matches!(job.state.as_str(), "queued" | "fetching")
+        && job.bytes_total > 0
+        && job.bytes_done >= job.bytes_total
+}
+
+fn transfer_ratio(job: &JobRow) -> Option<f32> {
+    if outran_estimate(job) {
+        None
+    } else {
+        byte_ratio(job.bytes_done, job.bytes_total)
     }
 }
 

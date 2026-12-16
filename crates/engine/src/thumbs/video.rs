@@ -1,12 +1,11 @@
 //! Optional local video posters. Missing ffmpeg leaves the caller's video icon.
 
-use super::{load_rgba_bytes_scaled, write_jpeg, ThumbError};
+use super::{load_rgba_bytes_scaled, ThumbError};
 use std::io::{Read, Write};
-use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
-fn ffmpeg_command() -> Command {
+pub(super) fn ffmpeg_command() -> Command {
     #[allow(unused_mut)]
     let mut command = Command::new("ffmpeg");
     #[cfg(target_os = "windows")]
@@ -95,69 +94,6 @@ pub(super) fn load_video_rgba_bytes(
     load_rgba_bytes_scaled(&encoded, max_edge)
 }
 
-/// Extract one JPEG poster, bounded to 256 pixels, from an already cached video.
-/// Never call this on the UI thread. ffmpeg is optional and uses no network protocols.
-pub fn write_video_jpeg(src: &Path, dest: &Path, max_edge: u32) -> Result<(u32, u32), ThumbError> {
-    if max_edge == 0 || max_edge > 256 {
-        return Err(ThumbError::Video(
-            "poster edge must be between 1 and 256".into(),
-        ));
-    }
-    let source = std::fs::canonicalize(src)?;
-    if let Some(parent) = dest.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    let stamp = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_nanos();
-    let temporary = TemporaryPoster(dest.with_extension(format!(
-        "{}.{}.poster.jpg",
-        std::process::id(),
-        stamp
-    )));
-    let mut command = ffmpeg_command();
-    command
-        .args([
-            "-nostdin",
-            "-hide_banner",
-            "-loglevel",
-            "error",
-            "-y",
-            "-max_alloc",
-            "67108864",
-            "-threads",
-            "1",
-            "-protocol_whitelist",
-            "file",
-            "-i",
-        ])
-        .arg(source)
-        .args([
-            "-map",
-            "0:v:0",
-            "-an",
-            "-sn",
-            "-dn",
-            "-frames:v",
-            "1",
-            "-vf",
-        ])
-        .arg(format!(
-            "scale={max_edge}:{max_edge}:force_original_aspect_ratio=decrease"
-        ))
-        .args([
-            "-threads", "1", "-c:v", "mjpeg", "-q:v", "3", "-f", "image2",
-        ])
-        .arg(&temporary.0)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    let mut child = command.spawn()?;
-    wait_bounded(&mut child, POSTER_TIMEOUT)?;
-    write_jpeg(&temporary.0, dest, max_edge)
-}
-
 fn wait_bounded(child: &mut Child, timeout: Duration) -> Result<(), ThumbError> {
     let started = Instant::now();
     loop {
@@ -180,17 +116,10 @@ fn wait_bounded(child: &mut Child, timeout: Duration) -> Result<(), ThumbError> 
     }
 }
 
-struct TemporaryPoster(PathBuf);
-
-impl Drop for TemporaryPoster {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
 
     #[test]
     fn optional_ffmpeg_creates_a_bounded_video_poster_and_rejects_bad_input() {
@@ -213,7 +142,6 @@ mod tests {
         ));
         std::fs::create_dir_all(&dir).unwrap();
         let source = dir.join("clip.mp4");
-        let poster = dir.join("poster.jpg");
         let mut fixture = ffmpeg_command()
             .args([
                 "-nostdin",
@@ -247,14 +175,6 @@ mod tests {
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
         assert!(load_video_rgba_bytes(b"not a video", 256).is_err());
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
-        let (width, height) = write_video_jpeg(&source, &poster, 256).unwrap();
-        assert_eq!((width, height), (256, 96));
-        assert_eq!(image::image_dimensions(&poster).unwrap(), (256, 96));
-        assert!(write_video_jpeg(&source, &poster, 0).is_err());
-        let broken = dir.join("broken.mp4");
-        std::fs::write(&broken, b"not a video").unwrap();
-        assert!(write_video_jpeg(&broken, &poster, 256).is_err());
-        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 3);
 
         let mut endless = ffmpeg_command()
             .args([

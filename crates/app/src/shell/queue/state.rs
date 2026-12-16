@@ -24,8 +24,9 @@ pub(super) struct DeleteRequest {
 pub(super) struct DownloadsState {
     pub(super) tab: DownloadsTab,
     pub(super) search: String,
-    pub(super) import_open: bool,
     pub(super) delete: Option<DeleteRequest>,
+    /// Completed download whose files are listed under the table.
+    pub(super) selected: Option<i64>,
 }
 
 pub(super) fn can_remove(job: &JobRow) -> bool {
@@ -42,36 +43,87 @@ fn review_matches(current: &JobRow, reviewed: &JobRow) -> bool {
 }
 
 impl Browser {
+    /// Row actions, laid out right to left: the menu sits at the outer edge.
+    /// Destructive and rarely used commands are named in the menu rather
+    /// than shown as a row of unlabeled icons.
     pub(super) fn download_actions(
         &mut self,
         ui: &mut egui::Ui,
         job: &JobRow,
         state: &mut DownloadsState,
+        missing: bool,
     ) {
-        // The row uses right-to-left layout, placing deletion at its outer edge.
-        let enabled = can_remove(job);
-        if icons::button(ui, icons::Action::Delete, enabled).clicked() {
-            state.delete = Some(DeleteRequest {
-                job: job.clone(),
-                file_count: self
-                    .library
-                    .items
-                    .iter()
-                    .filter(|item| item.job_id == job.id)
-                    .count(),
-                scanning: self.library.loading(),
-            });
+        let removable = can_remove(job);
+        let response = more_button(ui, "More actions for this download");
+        #[cfg(feature = "ui-preview")]
+        if self.preview_menu == Some("download-1") && job.id == 1 {
+            self.preview_open("download-1", &response);
         }
-        if icons::button(ui, icons::Action::Remove, enabled).clicked() {
-            self.handle.send(Command::DeleteDownload {
-                job_id: job.id,
-                remove_files: false,
-            });
-        }
-        if icons::button(ui, icons::Action::Copy, true).clicked() {
-            ui.ctx().copy_text(job.dest_dir.clone());
-        }
-        if icons::button(ui, icons::Action::Folder, true).clicked() {
+        menu_end(&response, |ui| {
+            ui.set_min_width(230.0);
+            if ui
+                .add_enabled(!missing, egui::Button::new("Open folder"))
+                .clicked()
+            {
+                open_system(Path::new(&job.dest_dir));
+                ui.close();
+            }
+            if ui.button("Copy folder path").clicked() {
+                ui.ctx().copy_text(job.dest_dir.clone());
+                ui.close();
+            }
+            ui.separator();
+            if ui
+                .add_enabled(removable, egui::Button::new("Remove from list"))
+                .on_hover_text("Removes the entry only. Files on disk are kept.")
+                .on_disabled_hover_text("Cancel the transfer before removing it.")
+                .clicked()
+            {
+                self.handle.send(Command::DeleteDownload {
+                    job_id: job.id,
+                    remove_files: false,
+                });
+                ui.close();
+            }
+            if ui
+                .add_enabled(
+                    removable && !missing,
+                    egui::Button::new(
+                        egui::RichText::new("Delete folder and files…").color(theme::DANGER),
+                    ),
+                )
+                .on_disabled_hover_text(if missing {
+                    "The folder is already gone. Use Remove from list."
+                } else {
+                    "Cancel the transfer before removing it."
+                })
+                .clicked()
+            {
+                state.delete = Some(DeleteRequest {
+                    job: job.clone(),
+                    file_count: self
+                        .library
+                        .items
+                        .iter()
+                        .filter(|item| item.job_id == job.id)
+                        .count(),
+                    scanning: self.library.loading(),
+                });
+                ui.close();
+            }
+        });
+        if missing {
+            if ui
+                .add_enabled(removable, egui::Button::new("Remove"))
+                .on_hover_text("The folder no longer exists. Remove this entry from the list.")
+                .clicked()
+            {
+                self.handle.send(Command::DeleteDownload {
+                    job_id: job.id,
+                    remove_files: false,
+                });
+            }
+        } else if icons::button(ui, icons::Action::Folder, true).clicked() {
             open_system(Path::new(&job.dest_dir));
         }
     }

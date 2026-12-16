@@ -290,9 +290,10 @@ fn a_window_of_results_commits_states_bounds_and_progress_together() {
             ("pending", 0, 0, None),
         ]
     );
-    // Progress accumulates and the total never falls below what was received.
+    // Progress accumulates, and the three unresolved parts keep the total
+    // above what was received (estimated at the average written size).
     let job = catalog.job_by_id(id).unwrap().unwrap();
-    assert_eq!((job.bytes_done, job.bytes_total), (30, 30));
+    assert_eq!((job.bytes_done, job.bytes_total), (30, 75));
 
     // An invalid member rejects the whole window; nothing is half-applied.
     let before = catalog.segments_for_job(id).unwrap();

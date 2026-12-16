@@ -3,7 +3,7 @@
 //! The main window is a server/group sidebar plus an article browser. Server host,
 //! port, TLS, and login live in the Settings dialog.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::Arc;
@@ -37,7 +37,9 @@ mod library_cache;
 mod lightbox;
 mod media;
 mod navigation;
+mod nzb_import;
 mod options;
+mod playback;
 mod preferences;
 mod process_stats;
 mod queue;
@@ -176,6 +178,8 @@ struct HeaderProgress {
     completed: u64,
     total: u64,
     started: Instant,
+    /// Cancel was requested; the worker has not confirmed it yet.
+    cancelling: bool,
 }
 
 impl Default for HeaderProgress {
@@ -188,6 +192,7 @@ impl Default for HeaderProgress {
             completed: 0,
             total: 0,
             started: Instant::now(),
+            cancelling: false,
         }
     }
 }
@@ -198,6 +203,8 @@ pub struct Browser {
     preferences_applied: preferences::Preferences,
     #[cfg(feature = "ui-preview")]
     preview_fixture: bool,
+    /// Layout-review fixture: keep one named toolbar menu open.
+    preview_menu: Option<&'static str>,
     #[cfg(feature = "ui-preview")]
     preview_speed_tooltip: bool,
     #[cfg(feature = "ui-preview")]
@@ -268,9 +275,8 @@ pub struct Browser {
     sidebar_open: bool,
     header_limit: u64,
     header_scope: HeaderScope,
-    header_progress: Option<HeaderProgress>,
-    header_task_group: Option<i64>,
-    header_cancel_pending: bool,
+    /// Running header fetches by group; several groups can fetch at once.
+    header_tasks: BTreeMap<i64, HeaderProgress>,
     download_limit: u64,
     confirm_delete: bool,
     select_new: bool,
@@ -281,7 +287,13 @@ pub struct Browser {
     group_fetching: Option<i64>,
     group_fetch_at: Option<Instant>,
     nzb_path: String,
-    thumb_paths: HashMap<i64, PathBuf>,
+    /// Pending system file-dialog result for Import NZB.
+    nzb_pick: Option<Receiver<Result<Option<PathBuf>, String>>>,
+    /// Open Downloads on the Transfers tab at the next frame.
+    show_transfers: bool,
+    nzb_path_open: bool,
+    /// The one Gallery tile currently playing its in-memory video.
+    playing: Option<playback::Playing>,
     textures: HashMap<String, TextureHandle>,
     texture_order: VecDeque<String>,
     decoding: HashSet<String>,
@@ -332,6 +344,7 @@ impl Browser {
             preferences,
             #[cfg(feature = "ui-preview")]
             preview_fixture: false,
+            preview_menu: None,
             #[cfg(feature = "ui-preview")]
             preview_speed_tooltip: false,
             #[cfg(feature = "ui-preview")]
@@ -403,9 +416,7 @@ impl Browser {
             sidebar_open,
             header_limit: 10_000,
             header_scope: HeaderScope::Latest,
-            header_progress: None,
-            header_task_group: None,
-            header_cancel_pending: false,
+            header_tasks: BTreeMap::new(),
             download_limit: 100,
             confirm_delete: false,
             select_new: false,
@@ -416,7 +427,10 @@ impl Browser {
             group_fetching: None,
             group_fetch_at: None,
             nzb_path: String::new(),
-            thumb_paths: HashMap::new(),
+            nzb_pick: None,
+            show_transfers: false,
+            nzb_path_open: false,
+            playing: None,
             textures: HashMap::new(),
             texture_order: VecDeque::new(),
             decoding: HashSet::new(),
@@ -439,6 +453,7 @@ impl eframe::App for Browser {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         ui.ctx().set_zoom_factor(self.preferences_applied.ui_scale);
         self.pump(ui.ctx());
+        self.pump_nzb_import(ui.ctx());
         ui.ctx().request_repaint_after(self.poll_interval());
         if self.preview_post.is_some() && ui.input(|input| input.key_pressed(egui::Key::Escape)) {
             self.preview_post = None;
@@ -472,6 +487,9 @@ impl eframe::App for Browser {
             .frame(theme::content())
             .show(ui, |ui| self.content(ui));
         self.lightbox(ui.ctx());
+        if self.screen != Screen::Browse || self.view != BrowseView::Gallery {
+            self.playing = None;
+        }
         if self.preview_post.is_none()
             && (self.screen != Screen::Browse || self.view != BrowseView::Gallery)
         {
@@ -492,6 +510,7 @@ impl Browser {
         let local_work = !self.decoding.is_empty()
             || self.library.loading()
             || self.group_fetching.is_some()
+            || self.nzb_pick.is_some()
             || !self.group_fetches.is_empty();
         Duration::from_millis(if local_work { 80 } else { 500 })
     }

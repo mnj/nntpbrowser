@@ -138,42 +138,19 @@ impl Browser {
                 completed,
                 total,
             } => {
-                if self.header_task_group == Some(group_id)
-                    || (self.header_task_group.is_none()
-                        && (self.selected_group == Some(group_id) || (first == 0 && total == 0)))
-                {
-                    self.header_task_group = Some(group_id);
-                    let progress = self
-                        .header_progress
-                        .get_or_insert_with(HeaderProgress::default);
-                    progress.received = received;
-                    progress.stored = stored;
-                    progress.first = first;
-                    progress.last = last;
-                    progress.completed = completed.min(total);
-                    progress.total = total;
-                }
+                let progress = self.header_tasks.entry(group_id).or_default();
+                progress.received = received;
+                progress.stored = stored;
+                progress.first = first;
+                progress.last = last;
+                progress.completed = completed.min(total);
+                progress.total = total;
             }
             Event::HeaderFetchFinished { group_id, error } => {
-                let progress = if self.header_task_group == Some(group_id) {
-                    self.header_task_group = None;
-                    self.header_cancel_pending = false;
-                    self.header_progress.take()
-                } else if self.header_task_group.is_none() && self.selected_group == Some(group_id)
-                {
-                    self.header_progress.take()
-                } else {
-                    None
-                };
+                let progress = self.header_tasks.remove(&group_id);
                 if self.selected_group == Some(group_id) {
                     if let Some(error) = error {
                         self.notice = self.scrub_text(&error);
-                        // A search may have queued a new LoadPosts while headers
-                        // were being fetched. Its reply is still useful.
-                        if self.post_request.is_none() {
-                            self.posts_loading = false;
-                            self.append_posts = false;
-                        }
                     } else {
                         if let Some(progress) = progress {
                             self.notice = if progress.received == 0 && progress.total == 0 {
@@ -191,12 +168,7 @@ impl Browser {
                 }
             }
             Event::HeaderFetchCancelled { group_id } => {
-                if self.header_task_group == Some(group_id)
-                    || (self.header_task_group.is_none() && self.selected_group == Some(group_id))
-                {
-                    self.header_task_group = None;
-                    self.header_progress = None;
-                    self.header_cancel_pending = false;
+                if self.header_tasks.remove(&group_id).is_some() {
                     self.notice = "Header fetch cancelled. Cached headers kept.".into();
                     if self.selected_group == Some(group_id) {
                         self.reload_posts();
@@ -252,27 +224,16 @@ impl Browser {
                 }
                 self.notice = self.scrub_text(&text);
             }
-            Event::Thumb { post_id, path } => {
-                self.thumb_paths.insert(post_id, path.clone());
-                let key = format!("post:{post_id}");
-                self.decode_failed.remove(&key);
-                self.textures.remove(&key);
-                self.texture_order.retain(|have| have != &key);
-                if self.decoding.contains(&key) {
-                    self.decode_refresh.insert(key, path);
-                } else {
-                    self.decode_later(key, path);
-                }
-            }
             Event::MediaCached { post_id, path } => self.on_media_cached(post_id, path),
             Event::PreviewMediaReady {
                 post_id,
                 generation,
                 name,
                 bytes,
+                partial,
             } => {
                 if generation == self.media_generation {
-                    self.on_memory_preview(post_id, name, bytes);
+                    self.store_memory_preview(post_id, name, bytes, partial);
                 }
             }
             Event::PreviewMediaProgress {
@@ -343,8 +304,6 @@ impl Browser {
                     let directory = Path::new(&job.dest_dir);
                     self.media_paths
                         .retain(|_, path| !path.starts_with(directory));
-                    self.thumb_paths
-                        .retain(|_, path| !path.starts_with(directory));
                     if let Some(post_id) = job.post_id.filter(|post_id| {
                         !self.jobs.iter().any(|other| {
                             other.id != job_id
@@ -352,7 +311,6 @@ impl Browser {
                                 && other.state == "done"
                         })
                     }) {
-                        self.thumb_paths.remove(&post_id);
                         for key in [format!("post:{post_id}"), format!("full:media:{post_id}")] {
                             self.textures.remove(&key);
                             self.texture_order.retain(|have| have != &key);
@@ -366,6 +324,14 @@ impl Browser {
                     "Download removed from list; files retained."
                 }
                 .into();
+            }
+            Event::DownloadsPruned { removed } => {
+                self.overlay = None;
+                self.notice = match removed {
+                    0 => "No downloads with missing folders were found.".into(),
+                    1 => "Removed 1 download whose folder no longer exists.".into(),
+                    count => format!("Removed {count} downloads whose folders no longer exist."),
+                };
             }
             Event::DownloadDeleteFailed { error, .. } => {
                 self.notice = self.scrub_text(&format!("remove download failed: {error}"));
@@ -493,6 +459,7 @@ impl Browser {
             self.media_generation = self.media_generation.wrapping_add(1);
             self.handle
                 .send(Command::PreviewContext(self.media_generation));
+            self.playing = None;
             self.media_memory.clear();
             self.media_order.clear();
             self.media_evicted.clear();
@@ -501,7 +468,6 @@ impl Browser {
             self.media_saving.clear();
             self.media_pending.clear();
             self.media_errors.clear();
-            self.thumb_paths.clear();
             self.textures.clear();
             self.texture_order.clear();
             self.decode_failed.clear();

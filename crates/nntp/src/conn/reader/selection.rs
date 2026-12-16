@@ -59,6 +59,9 @@ impl Connection {
             return Err(Error::from_status(code, text));
         }
         let status = parse_group_status(&text, group.unwrap_or(""))?;
+        if let Some(group) = group {
+            self.selected = Some(group.to_owned());
+        }
         if self.mode == Mode::GzipRead && self.reader.starts_zlib().await? {
             let bytes = self.reader.read_zlib_payload().await?;
             for line in bytes.split(|byte| *byte == b'\n') {

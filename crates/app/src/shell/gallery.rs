@@ -79,48 +79,6 @@ pub(super) fn thumb_placement(size: egui::Vec2, frame: egui::Rect) -> (egui::Rec
 }
 
 impl Browser {
-    /// Date filter and Gallery options in one row. Returns whether the date
-    /// bounds changed and the cached group must be queried again.
-    pub(super) fn gallery_bar(&mut self, ui: &mut egui::Ui) -> bool {
-        let before = self.gallery_dates.bounds();
-        let now = Self::now_unix();
-        ui.add_space(2.0);
-        ui.horizontal_wrapped(|ui| {
-            dense(ui);
-            ui.spacing_mut().interact_size.y = 30.0;
-            self.gallery_dates.preset_controls(ui, now);
-            ui.add_space(6.0);
-            ui.checkbox(&mut self.gallery_auto, format!("Preview media under {} MiB", self.preferences_applied.preview_limit_mib))
-                .on_hover_text(format!("Load visible images and videos into a temporary {} MiB memory cache. Nothing is written to disk; use Save in the viewer to keep a file.", self.preferences_applied.preview_cache_mib));
-            ui.add_space(6.0);
-            ui.label(theme::dim("Tile size"));
-            let mut tile_width = self.preferences_applied.gallery_tile_width;
-            let response = ui.scope(|ui| {
-                ui.spacing_mut().slider_width = 110.0;
-                ui.add(egui::Slider::new(&mut tile_width, 140.0..=360.0)
-                    .show_value(false).step_by(10.0))
-            }).inner.on_hover_text("Resize thumbnails from compact to large.");
-            if response.changed() {
-                self.set_gallery_tile_width(tile_width, false);
-            }
-            if response.drag_stopped() || (response.changed() && !response.dragged()) {
-                self.set_gallery_tile_width(tile_width, true);
-            }
-            let posts = self.filtered_posts();
-            if ui
-                .add_enabled(!posts.is_empty(), egui::Button::new("Select shown"))
-                .on_hover_text("Tick every article currently shown in the Gallery.")
-                .clicked()
-            {
-                for index in posts.iter() {
-                    self.selection.insert(self.posts[*index].id);
-                }
-            }
-        });
-        self.gallery_dates.custom_controls(ui);
-        before != self.gallery_dates.bounds()
-    }
-
     pub(super) fn gallery(&mut self, ui: &mut egui::Ui, posts: &[usize]) {
         if posts.is_empty() {
             if self.preview_post.is_none() {
@@ -174,6 +132,14 @@ impl Browser {
         if near_end {
             self.load_more();
         }
+        // A tile scrolled out of view stops decoding.
+        if self
+            .playing
+            .as_ref()
+            .is_some_and(|playing| !visible.contains(&playing.post_id))
+        {
+            self.playing = None;
+        }
         // The open viewer owns request priority until it closes.
         if self.preview_post.is_none() {
             if self.gallery_auto {
@@ -197,11 +163,10 @@ impl Browser {
         now: i64,
     ) -> egui::Rect {
         let key = format!("post:{}", post.id);
-        if let Some(path) = self.thumb_paths.get(&post.id).cloned() {
-            self.decode_later(key.clone(), path);
-        }
+        self.decode_saved_tile(post.id);
         let texture = self
-            .preview_memory_texture(post.id, false)
+            .playback_frame(ui.ctx(), post.id)
+            .or_else(|| self.preview_memory_texture(post.id, false))
             .or_else(|| self.texture(&key));
         let (rect, response) = ui.allocate_exact_size(
             egui::vec2(geometry.tile_width, geometry.tile_height),
@@ -214,6 +179,22 @@ impl Browser {
             ui.id().with(("tile-check", post.id)),
             egui::Sense::click(),
         );
+        let image =
+            egui::Rect::from_min_size(rect.min, egui::vec2(rect.width(), geometry.image_height));
+        // Registered after the tile, so the button takes the click.
+        let playing = self.is_playing(post.id);
+        let play = (self.playable(post.id) && ui.is_rect_visible(rect)).then(|| {
+            // Centred invitation; tucked into a corner while playing.
+            let center = if playing {
+                image.left_bottom() + egui::vec2(25.0, -28.0)
+            } else {
+                image.center()
+            };
+            (
+                center,
+                playback::play_response(ui, center, post.id, playing),
+            )
+        });
         let open = self.open_post == Some(post.id);
         let checked = self.selection.contains(&post.id);
         if ui.is_rect_visible(rect) {
@@ -227,10 +208,6 @@ impl Browser {
             };
             let painter = ui.painter();
             painter.rect_filled(rect, radius, theme::SURFACE);
-            let image = egui::Rect::from_min_size(
-                rect.min,
-                egui::vec2(rect.width(), geometry.image_height),
-            );
             painter.rect_filled(image, top, theme::BG);
             if let Some(tex) = &texture {
                 let (placed, uv) = thumb_placement(tex.size_vec2(), image);
@@ -243,9 +220,6 @@ impl Browser {
                     egui::epaint::RectShape::filled(placed, corners, Color32::WHITE)
                         .with_texture(tex.id(), uv),
                 );
-                if post.has_video {
-                    paint_play(painter, image.center());
-                }
             } else {
                 painter.text(
                     image.center(),
@@ -254,6 +228,10 @@ impl Browser {
                     FontId::new(13.0, egui::FontFamily::Name("semibold".into())),
                     theme::FAINT,
                 );
+            }
+
+            if let Some((center, response)) = &play {
+                playback::paint_play_button(painter, *center, playing, response.hovered());
             }
 
             let job = jobs.iter().rev().find(|job| job.post_id == Some(post.id));
@@ -282,6 +260,13 @@ impl Browser {
                 badge = Some((state_label(&job.state), state_color(&job.state)));
             } else if self.media_paths.contains_key(&post.id) {
                 badge = Some(("saved", theme::ACCENT));
+            } else if !playing
+                && self
+                    .media_memory
+                    .get(&post.id)
+                    .is_some_and(|preview| preview.partial)
+            {
+                badge = Some(("beginning only", theme::WARN));
             } else if post.incomplete {
                 badge = Some(("partial", theme::WARN));
             }
@@ -353,7 +338,10 @@ impl Browser {
             );
         }
 
-        if check.clicked() {
+        if play.is_some_and(|(_, response)| response.clicked()) {
+            let scale = ui.ctx().pixels_per_point();
+            self.toggle_playback(post.id, image.size() * scale);
+        } else if check.clicked() {
             self.toggle_selected(post.id);
         } else if response.double_clicked() {
             self.focus_post(post.id);
@@ -374,7 +362,7 @@ impl Browser {
         }
         let (status, _) = status_of(jobs, post);
         response.on_hover_text(format!(
-            "{}\n{}\n{} UTC · {} · {} · {} · {status}\nDouble-click to view. Saving is explicit.",
+            "{}\n{}\n{} UTC · {} · {} · {} · {status}\nDouble-click to view. Nothing is saved until you choose Save.",
             post.title,
             post.poster,
             format_stamp(post.posted_at),
@@ -407,19 +395,6 @@ fn paint_bar(ui: &egui::Ui, rect: egui::Rect, fraction: f32, indeterminate: bool
         fill.set_width(rect.width() * fraction.clamp(0.0, 1.0));
         painter.rect_filled(fill, 0.0, color);
     }
-}
-
-fn paint_play(painter: &egui::Painter, center: egui::Pos2) {
-    painter.circle_filled(center, 17.0, theme::BG.gamma_multiply(0.72));
-    painter.add(egui::Shape::convex_polygon(
-        vec![
-            center + egui::vec2(-5.0, -8.0),
-            center + egui::vec2(9.0, 0.0),
-            center + egui::vec2(-5.0, 8.0),
-        ],
-        theme::TEXT,
-        egui::Stroke::NONE,
-    ));
 }
 
 /// Selection box drawn over the thumbnail, readable on any image.

@@ -129,8 +129,11 @@ async fn missing_known_folder_can_be_removed_but_unknown_and_reserved_paths_are_
         Event::DownloadDeleted { .. }
     ));
     assert!(matches!(events.try_recv().unwrap(), Event::Jobs(_)));
+    // Existing folders keep every ownership check.
+    let unknown = worker.downloads.join("unknown");
+    std::fs::create_dir_all(&unknown).unwrap();
     for path in [
-        worker.downloads.join("unknown"),
+        unknown,
         worker.downloads.clone(),
         worker.data_dir.clone(),
         PathBuf::from("/"),

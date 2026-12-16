@@ -73,7 +73,9 @@ async fn multipart_gallery_preview_pipelines_in_ram_and_only_explicit_save_write
                 generation: 0,
                 name,
                 bytes,
+                partial,
             } => {
+                assert!(!partial);
                 assert_eq!(post_id, pid);
                 assert_eq!(name, "image.jpg");
                 assert_eq!(&*bytes, b"abcdef");

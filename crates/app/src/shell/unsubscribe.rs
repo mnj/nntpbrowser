@@ -19,7 +19,6 @@ impl Browser {
                 self.textures.remove(&key);
                 self.texture_order.retain(|have| have != &key);
             }
-            self.thumb_paths.remove(&id);
             self.media_paths.remove(&id);
             self.media_pending.remove(&id);
             self.media_progress.remove(&id);

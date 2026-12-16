@@ -11,9 +11,6 @@ pub(super) enum Action {
     Cancel,
     Retry,
     Folder,
-    Copy,
-    Remove,
-    Delete,
 }
 
 impl Action {
@@ -24,9 +21,6 @@ impl Action {
             Self::Cancel => "Cancel download",
             Self::Retry => "Retry download",
             Self::Folder => "Open download folder",
-            Self::Copy => "Copy folder path",
-            Self::Remove => "Remove from list — keep files on disk",
-            Self::Delete => "Delete download folder and files…",
         }
     }
 }
@@ -48,23 +42,13 @@ pub(super) fn button(ui: &mut egui::Ui, action: Action, enabled: bool) -> egui::
     response.widget_info(|| {
         egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, action.label())
     });
-    let danger = matches!(action, Action::Delete);
     let hovered = response.hovered() || response.has_focus();
     if enabled && hovered {
-        ui.painter().rect_filled(
-            response.rect.shrink(1.0),
-            7,
-            if danger {
-                theme::DANGER.gamma_multiply(0.16)
-            } else {
-                theme::SELECT
-            },
-        );
+        ui.painter()
+            .rect_filled(response.rect.shrink(1.0), 7, theme::SELECT);
     }
     let color = if !enabled {
         theme::DIM.gamma_multiply(0.35)
-    } else if danger {
-        theme::DANGER
     } else if hovered {
         theme::ACCENT
     } else {
@@ -73,10 +57,6 @@ pub(super) fn button(ui: &mut egui::Ui, action: Action, enabled: bool) -> egui::
     draw(ui.painter(), response.rect.center(), action, color);
     response
         .on_hover_text(action.label())
-        .on_disabled_hover_text(format!(
-            "{}\nCancel the transfer before removing it.",
-            action.label()
-        ))
         .on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
@@ -91,14 +71,6 @@ fn draw(painter: &egui::Painter, center: egui::Pos2, action: Action, color: Colo
             points.iter().map(|(x, y)| point(*x, *y)).collect(),
             stroke,
         ));
-    };
-    let rect = |min: (f32, f32), max: (f32, f32)| {
-        painter.rect_stroke(
-            egui::Rect::from_min_max(point(min.0, min.1), point(max.0, max.1)),
-            2,
-            stroke,
-            egui::StrokeKind::Inside,
-        );
     };
     match action {
         Action::Pause => {
@@ -159,31 +131,6 @@ fn draw(painter: &egui::Painter, center: egui::Pos2, action: Action, color: Colo
                 (7.0, 7.0),
                 (-9.0, 7.0),
             ]);
-        }
-        Action::Copy => {
-            outline(&[
-                (-3.0, -4.0),
-                (-3.0, -8.0),
-                (-9.0, -8.0),
-                (-9.0, 3.0),
-                (-5.0, 3.0),
-            ]);
-            rect((-5.0, -4.0), (8.0, 9.0));
-        }
-        Action::Remove => {
-            rect((-8.0, -9.0), (5.0, 8.0));
-            line((-5.0, -5.0), (2.0, -5.0));
-            line((-5.0, -1.0), (2.0, -1.0));
-            painter.circle_filled(point(5.0, 5.0), 4.5, theme::RAISED);
-            painter.circle_stroke(point(5.0, 5.0), 4.5, stroke);
-            line((2.5, 5.0), (7.5, 5.0));
-        }
-        Action::Delete => {
-            line((-8.0, -5.0), (8.0, -5.0));
-            outline(&[(-3.0, -5.0), (-3.0, -8.0), (3.0, -8.0), (3.0, -5.0)]);
-            outline(&[(-6.0, -2.0), (-5.0, 8.0), (5.0, 8.0), (6.0, -2.0)]);
-            line((-2.0, -1.0), (-2.0, 5.0));
-            line((2.0, -1.0), (2.0, 5.0));
         }
     }
 }

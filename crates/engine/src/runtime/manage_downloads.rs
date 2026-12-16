@@ -22,24 +22,19 @@ impl Worker {
             return Err("cancel this download before removing it".into());
         }
         if remove_files {
-            let target = self.deletion_directory(&job)?;
-            let thumbnail = self.thumbnail_to_remove(&job)?;
-            match fs::remove_dir_all(&target) {
-                Ok(()) => {}
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                Err(error) => return Err(format!("could not remove download files: {error}")),
-            }
-            if let Some((post_id, path)) = thumbnail {
-                match fs::remove_file(path) {
-                    Ok(()) => {}
-                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                    Err(error) => {
-                        return Err(format!("could not remove generated thumbnail: {error}"))
-                    }
+            // A folder already removed outside the app leaves nothing to
+            // delete, so folder ownership checks do not apply.
+            let missing = matches!(
+                fs::symlink_metadata(&job.dest_dir),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound
+            );
+            if missing {
+                if let Ok(Some((post_id, path))) = self.thumbnail_to_remove(&job) {
+                    let _ = fs::remove_file(path);
+                    let _ = self.catalog.remove_thumb_for_post(post_id);
                 }
-                self.catalog
-                    .remove_thumb_for_post(post_id)
-                    .map_err(|error| error.to_string())?;
+            } else {
+                self.remove_download_files(&job)?;
             }
         }
         self.catalog
@@ -57,6 +52,63 @@ impl Worker {
         });
         self.emit_jobs();
         Ok(())
+    }
+
+    fn remove_download_files(&self, job: &JobRow) -> Result<(), String> {
+        let target = self.deletion_directory(job)?;
+        let thumbnail = self.thumbnail_to_remove(job)?;
+        match fs::remove_dir_all(&target) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(format!("could not remove download files: {error}")),
+        }
+        if let Some((post_id, path)) = thumbnail {
+            match fs::remove_file(path) {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(format!("could not remove generated thumbnail: {error}")),
+            }
+            self.catalog
+                .remove_thumb_for_post(post_id)
+                .map_err(|error| error.to_string())?;
+        }
+        Ok(())
+    }
+
+    /// Drop finished history entries whose output folder no longer exists.
+    pub(super) fn prune_missing_downloads(&mut self) {
+        let ids: Vec<i64> = self
+            .catalog
+            .list_jobs()
+            .unwrap_or_default()
+            .iter()
+            .filter(|job| {
+                matches!(job.state.as_str(), "done" | "failed" | "cancelled")
+                    && matches!(
+                        fs::symlink_metadata(&job.dest_dir),
+                        Err(error) if error.kind() == std::io::ErrorKind::NotFound
+                    )
+            })
+            .map(|job| job.id)
+            .collect();
+        let removed = match self.catalog.delete_jobs(&ids) {
+            Ok(removed) => {
+                for id in &ids {
+                    // Same tombstones as a single removal: row IDs can be reused.
+                    let generation = self.transfer_generation.entry(*id).or_default();
+                    *generation = generation.wrapping_add(1);
+                    self.paused.remove(id);
+                    self.cancelled.remove(id);
+                }
+                removed
+            }
+            Err(error) => {
+                self.notice(format!("remove missing downloads: {error}"));
+                0
+            }
+        };
+        let _ = self.evt.send(Event::DownloadsPruned { removed });
+        self.emit_jobs();
     }
 
     fn thumbnail_to_remove(&self, job: &JobRow) -> Result<Option<(i64, PathBuf)>, String> {
@@ -154,6 +206,14 @@ fn dedicated_name(job: &JobRow, folder: &str) -> bool {
         return folder
             .strip_prefix(&format!("saved-media-{post_id}-"))
             .is_some_and(decimal);
+    }
+    // Unsubscribing clears the article link of an explicitly saved preview.
+    if folder
+        .strip_prefix("saved-media-")
+        .and_then(|rest| rest.split_once('-'))
+        .is_some_and(|(post, nonce)| decimal(post) && decimal(nonce))
+    {
+        return true;
     }
     let clean: String = sanitize(&job.name).chars().take(120).collect();
     folder

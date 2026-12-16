@@ -114,6 +114,8 @@ impl Browser {
         browser.notice = "Ready · 120 articles cached locally".into();
         match view {
             "sidebar-collapsed" => browser.sidebar_open = false,
+            "menu-fetch" => browser.preview_menu = Some("fetch"),
+            "menu-more" => browser.preview_menu = Some("more"),
             "article-text" => {
                 browser.posts[0].title = "Welcome to the photography group".into();
                 browser.posts[0].has_image = false;
@@ -126,16 +128,20 @@ impl Browser {
                 browser.files.clear();
             }
             "headers" => {
-                browser.header_progress = Some(HeaderProgress {
-                    received: 5000,
-                    stored: 4000,
-                    first: 10001,
-                    last: 20000,
-                    completed: 6000,
-                    total: 10000,
-                    started: Instant::now() - Duration::from_secs(12),
-                });
-                browser.posts_loading = true;
+                let group = browser.selected_group.unwrap_or(1);
+                browser.header_tasks.insert(
+                    group,
+                    HeaderProgress {
+                        received: 5000,
+                        stored: 4000,
+                        first: 10001,
+                        last: 20000,
+                        completed: 6000,
+                        total: 10000,
+                        started: Instant::now() - Duration::from_secs(12),
+                        cancelling: false,
+                    },
+                );
             }
             "empty" => {
                 browser.posts.clear();
@@ -145,7 +151,12 @@ impl Browser {
                 browser.files.clear();
                 browser.notice = "Ready · no cached articles".into();
             }
-            "gallery" | "gallery-small" | "gallery-large" => {
+            "gallery" | "gallery-small" | "gallery-large" | "menu-view" | "menu-dates" => {
+                browser.preview_menu = match view {
+                    "menu-view" => Some("view"),
+                    "menu-dates" => Some("dates"),
+                    _ => None,
+                };
                 browser.view = BrowseView::Gallery;
                 let tile_width = match view {
                     "gallery-small" => 140.0,
@@ -154,6 +165,13 @@ impl Browser {
                 };
                 browser.set_gallery_tile_width(tile_width, false);
                 browser.filter = FeedFilter::Media;
+                // One larger video whose beginning is loaded and playable.
+                let clip = "City timelapse.mkv".to_string();
+                browser.posts[2].title = clip.clone();
+                browser.posts[2].has_video = true;
+                browser.posts[2].total_bytes = 184_000_000;
+                let id = browser.posts[2].id;
+                browser.store_memory_preview(id, clip, Arc::from(&b"leading parts"[..]), true);
             }
             "gallery-memory" => {
                 browser.view = BrowseView::Gallery;
@@ -253,6 +271,8 @@ impl Browser {
             | "traffic"
             | "connections"
             | "downloads-completed"
+            | "downloads-missing"
+            | "menu-download"
             | "downloads-delete" => {
                 browser.screen = Screen::Queue;
                 let states = if view == "recovery" {
@@ -342,12 +362,32 @@ impl Browser {
                 .collect::<Vec<_>>();
                 browser.library.images = Arc::new(vec![0, 2]);
                 browser.library.items = Arc::new(items);
+                if matches!(view, "downloads-completed" | "downloads-missing") {
+                    // Extra finished rows show the list density; two have had
+                    // their folders removed outside the app.
+                    for id in 5..=9i64 {
+                        let mut job = done.clone();
+                        job.id = id;
+                        job.post_id = Some(id);
+                        job.name = browser.posts[id as usize].title.clone();
+                        job.dest_dir = format!("{}-{id}", done.dest_dir);
+                        job.bytes_done = 2_600_000 + id * 40_000;
+                        browser.jobs.push(job);
+                    }
+                    browser.library.missing = Arc::new(HashSet::from([6, 8]));
+                }
+                if view == "menu-download" {
+                    browser.preview_menu = Some("download-1");
+                }
                 browser.notice = "Ready · downloads and saved files".into();
                 browser.record_error(
                     "Article missing on every enabled server (430).",
                     "Download #4 · City architecture — detail study.jpg",
                 );
-                if matches!(view, "downloads-completed" | "downloads-delete") {
+                if matches!(
+                    view,
+                    "downloads-completed" | "downloads-missing" | "downloads-delete"
+                ) {
                     queue::preview_completed(
                         &cc.egui_ctx,
                         if view == "downloads-delete" {

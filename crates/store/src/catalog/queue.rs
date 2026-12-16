@@ -104,6 +104,22 @@ impl Catalog {
         Ok(removed)
     }
 
+    /// Remove several queue/history entries in one transaction. Returns the
+    /// number of entries that existed.
+    pub fn delete_jobs(&self, ids: &[i64]) -> Result<usize, Error> {
+        let mut conn = self.lock();
+        let tx = conn.transaction()?;
+        let mut removed = 0;
+        {
+            let mut stmt = tx.prepare_cached("DELETE FROM job WHERE id=?1")?;
+            for id in ids {
+                removed += stmt.execute([id])?;
+            }
+        }
+        tx.commit()?;
+        Ok(removed)
+    }
+
     /// Record an explicitly saved preview as completed download history. The
     /// caller writes the file first; preview browsing never calls this method.
     pub fn record_saved_file(

@@ -44,11 +44,19 @@ impl Browser {
             + BUSY_WIDTH
             + ERRORS_WIDTH
             + GAP * 5.0;
-        let header = self.header_progress.as_ref().map(|headers| {
+        let header_group = self.shown_header_task();
+        let others = self.header_tasks.len().saturating_sub(1);
+        let header = header_group.map(|group_id| {
+            let headers = &self.header_tasks[&group_id];
+            let name = self
+                .groups
+                .iter()
+                .find(|group| group.id == group_id)
+                .map_or("", |group| group.name.as_str());
             let fraction = if headers.total > 0 {
                 (headers.completed as f64 / headers.total as f64).clamp(0.0, 1.0) as f32
             } else { 0.0 };
-            let title = if self.header_cancel_pending {
+            let title = if headers.cancelling {
                 "Cancelling header fetch…".into()
             } else if headers.first == 0 {
                 "Connecting for article headers…".into()
@@ -56,25 +64,28 @@ impl Browser {
                 format!("Headers {:.0}% · {} received · {} cached", fraction * 100.0,
                     headers.received, headers.stored)
             };
+            let title = if others > 0 { format!("{title} · {others} more") } else { title };
             let detail = format!(
-                "Article headers {}–{}\n{} received · {} cached\n{} of {} article-number slots checked · {:.0}s\n{notice}",
+                "{name}\nArticle headers {}–{}\n{} received · {} cached\n{} of {} article-number slots checked · {:.0}s\n{notice}",
                 headers.first, headers.last, headers.received, headers.stored,
                 headers.completed, headers.total, headers.started.elapsed().as_secs_f32());
-            (title, detail, fraction, headers.total == 0 || headers.completed == 0)
+            (title, detail, fraction, headers.total == 0 || headers.completed == 0, headers.cancelling)
         });
         ui.spacing_mut().item_spacing.x = GAP;
         ui.horizontal_centered(|ui| {
             let left_width = (ui.available_width() - fixed_width - GAP).max(0.0);
             let (left, _) = ui.allocate_exact_size(egui::vec2(left_width, HEIGHT), egui::Sense::hover());
-            if let Some((title, detail, fraction, animate)) = header {
+            if let Some((title, detail, fraction, animate, cancelling)) = header {
                 let cancel_rect = egui::Rect::from_min_size(
                     egui::pos2(left.right() - HEIGHT, left.top()), egui::vec2(HEIGHT, HEIGHT));
                 let bar_rect = egui::Rect::from_min_max(left.min,
                     egui::pos2((cancel_rect.left() - GAP).max(left.left()), left.bottom()));
                 task_progress(ui, bar_rect, &title, &detail, fraction, animate, theme::ACCENT);
-                if cancel_button(ui, cancel_rect, !self.header_cancel_pending).clicked() {
-                    if let Some(group_id) = self.header_task_group.or(self.selected_group) {
-                        self.header_cancel_pending = true;
+                if cancel_button(ui, cancel_rect, !cancelling).clicked() {
+                    if let Some(group_id) = header_group {
+                        if let Some(task) = self.header_tasks.get_mut(&group_id) {
+                            task.cancelling = true;
+                        }
                         self.handle.send(Command::CancelHeaderFetch(group_id));
                     }
                 }
@@ -82,6 +93,13 @@ impl Browser {
                 task_progress(ui, left, &format!("Downloads · {}", progress.compact),
                     &format!("{}\n{}\n{notice}", progress.detail, progress.stages),
                     progress.fraction.unwrap_or(0.0), progress.animate, progress.color);
+                if ui.interact(left, ui.id().with("status-downloads"), egui::Sense::click())
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                    .on_hover_text(format!("{}\n{}\nClick to follow these transfers", progress.detail, progress.stages))
+                    .clicked()
+                {
+                    self.open_transfers();
+                }
             } else {
                 clip_text(ui, left, &notice, if is_error { theme::DANGER } else { theme::DIM },
                     FontId::proportional(13.0));

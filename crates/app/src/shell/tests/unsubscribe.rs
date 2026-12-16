@@ -42,7 +42,6 @@ fn removing_inactive_group_preserves_other_previews_and_rejects_old_decode_for_r
     browser.media_pending.extend([1, 2]);
     browser.media_progress.insert(1, (1, 3));
     browser.media_progress.insert(2, (1, 3));
-    browser.thumb_paths.insert(1, PathBuf::from("old.jpg"));
     browser.decoding.insert("post:1".into());
     browser
         .decode_refresh
@@ -58,7 +57,6 @@ fn removing_inactive_group_preserves_other_previews_and_rejects_old_decode_for_r
     assert_eq!(browser.media_memory_bytes, 3);
     assert_eq!(browser.media_pending, HashSet::from([2]));
     assert_eq!(browser.media_progress.len(), 1);
-    assert!(!browser.thumb_paths.contains_key(&1));
     browser
         .pixel_tx
         .send(Pixels {
@@ -86,16 +84,16 @@ fn removing_inactive_group_preserves_other_previews_and_rejects_old_decode_for_r
 }
 
 #[test]
-fn fresh_thumbnail_after_id_reuse_replaces_old_inflight_decode_without_accepting_it() {
+fn fresh_saved_file_after_id_reuse_replaces_old_inflight_decode_without_accepting_it() {
     let mut browser = browser();
     browser.decoding.insert("post:1".into());
     browser.on_event(Event::GroupUnsubscribed {
         group_id: 1,
         post_ids: vec![1],
     });
-    browser.on_event(Event::Thumb {
+    browser.on_event(Event::MediaCached {
         post_id: 1,
-        path: browser.handle.data_dir().join("new-thumbnail.jpg"),
+        path: browser.handle.data_dir().join("new-image.jpg"),
     });
     browser
         .pixel_tx

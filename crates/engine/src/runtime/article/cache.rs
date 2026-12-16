@@ -1,6 +1,6 @@
 //! Fast, checksummed article-body compression with bounded cache reads.
 
-use super::{Worker, ARTICLE_CAP};
+use super::{is_binary, Worker, ARTICLE_CAP};
 use std::fs::{self, File};
 use std::hash::{Hash, Hasher};
 use std::io::{Read, Write};
@@ -43,6 +43,18 @@ impl Worker {
         // Successful refresh replaces any prior uncompressed version.
         let _ = fs::remove_file(legacy);
         Ok(())
+    }
+
+    /// Best-effort removal of every cache form of one article body.
+    pub(in crate::runtime) fn remove_article_body(&self, post_id: i64, message_id: &str) {
+        let legacy = self.article_cache_path(post_id, message_id);
+        for path in [
+            legacy.with_extension("body.zst"),
+            legacy.with_extension("message-id"),
+            legacy,
+        ] {
+            let _ = fs::remove_file(path);
+        }
     }
 
     /// Legacy filename and marker identity remain stable across cache versions.
@@ -99,7 +111,10 @@ impl Worker {
                 }
                 // Migration is an optional cache optimization: a write failure
                 // must not turn a valid legacy cache hit into a network request.
-                let _ = self.store_article_body(post_id, message_id, &body);
+                // Encoded attachments are returned once, then removed by the reader.
+                if !is_binary(&body) {
+                    let _ = self.store_article_body(post_id, message_id, &body);
+                }
                 Some(body)
             }
             Err(_) => None,

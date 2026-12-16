@@ -1,8 +1,5 @@
 use super::*;
 
-/// Height shared by the feed bar's buttons, menus and search field.
-const CONTROL_HEIGHT: f32 = 32.0;
-
 impl Browser {
     pub(super) fn browse(&mut self, ui: &mut egui::Ui) {
         if self.servers.is_empty() {
@@ -27,9 +24,6 @@ impl Browser {
             return;
         }
         self.feed_bar(ui);
-        if self.view == BrowseView::Gallery && self.gallery_bar(ui) {
-            self.reload_posts();
-        }
         let posts = self.filtered_posts();
         match self.view {
             BrowseView::Articles => self.articles(ui, &posts),
@@ -40,10 +34,10 @@ impl Browser {
     /// Shared empty/loading explanation for the Articles and Gallery panes.
     pub(super) fn empty_feed(&mut self, ui: &mut egui::Ui) {
         let searching = !self.search.is_empty();
-        let (title, body) = if self.header_progress.is_some() {
+        let (title, body) = if self.fetching_headers() {
             (
                 "Fetching article headers…",
-                "Articles appear here as soon as the first batch is cached.",
+                "Articles appear here when the fetch finishes. Other groups and downloads stay available meanwhile.",
             )
         } else if self.posts_loading {
             (
@@ -58,7 +52,7 @@ impl Browser {
         } else if self.posts.is_empty() {
             (
                 "No cached articles yet",
-                "Choose a range above and press Get article headers.",
+                "Use Fetch headers above to load this group.",
             )
         } else if self.posts_full {
             (
@@ -91,121 +85,50 @@ impl Browser {
         });
     }
 
+    /// One toolbar row plus a fixed-height summary strip. Rarely changed
+    /// options live in menus so the article list keeps the vertical space.
     pub(super) fn feed_bar(&mut self, ui: &mut egui::Ui) {
         dense(ui);
-        ui.spacing_mut().interact_size.y = CONTROL_HEIGHT;
-        // Trailing actions are laid out first, so the search field takes
-        // whatever width remains at every window size.
-        ui.allocate_ui_with_layout(
-            egui::vec2(ui.available_width(), CONTROL_HEIGHT),
-            egui::Layout::right_to_left(egui::Align::Center),
-            |ui| {
-                let selected = self.selection.len();
-                if selected > 0
-                    && ui
-                        .button("Clear")
-                        .on_hover_text("Clear the article selection")
-                        .clicked()
-                {
-                    self.selection.clear();
-                }
-                let label = if selected == 0 {
-                    "Download selected".to_owned()
-                } else {
-                    format!("Download selected ({selected})")
-                };
-                if ui
-                    .add_enabled(selected > 0, primary_button(&label))
-                    .on_hover_text(
-                        "Download files from the articles you checked in the list or gallery.",
-                    )
-                    .on_disabled_hover_text(
-                        "Tick articles in the list or gallery to download them together.",
-                    )
-                    .clicked()
-                {
-                    self.download_basket();
-                }
-                self.download_range_menu(ui);
-                self.filter_menu(ui);
-                if !self.search.is_empty() && ui.button("×").on_hover_text("Clear search").clicked()
-                {
-                    self.search.clear();
-                    self.reload_posts();
-                }
-                let edit = ui.add(
-                    text_field(&mut self.search, "Search articles in this group…")
-                        .desired_width(f32::INFINITY),
-                );
-                if edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                    self.reload_posts();
-                }
-            },
-        );
-        ui.add_space(2.0);
-        ui.horizontal(|ui| {
-            self.header_controls(ui);
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if self.posts_full
-                    && ui
-                        .add_enabled(!self.posts_loading, egui::Button::new("Show more"))
-                        .on_hover_text("Load the next page of cached articles for this group.")
-                        .clicked()
-                {
-                    self.load_more();
-                }
-                let shown = self.filtered_posts().len();
-                let loaded = self.posts.len();
-                let text = if shown == loaded {
-                    format!("{shown} shown")
-                } else {
-                    format!("{shown} of {loaded} shown")
-                };
-                ui.add(egui::Label::new(theme::dim(text)).truncate())
-                    .on_hover_text("Cached articles currently displayed from your local header cache. This is not the server's total article count.");
+        let gallery = self.view == BrowseView::Gallery;
+        ui.scope(|ui| {
+            ui.spacing_mut().interact_size.y = 32.0;
+            ui.horizontal(|ui| {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    self.more_menu(ui);
+                    self.header_controls(ui);
+                    if gallery {
+                        self.view_menu(ui);
+                        self.dates_menu(ui);
+                    }
+                    self.filter_menu(ui);
+                    let size = egui::vec2(ui.available_width(), 32.0);
+                    ui.allocate_ui_with_layout(
+                        size,
+                        egui::Layout::left_to_right(egui::Align::Center),
+                        |ui| self.search_box(ui),
+                    );
+                });
             });
         });
         ui.add_space(2.0);
-        let (line, _) =
-            ui.allocate_exact_size(egui::vec2(ui.available_width(), 2.0), egui::Sense::hover());
-        ui.painter().hline(
-            line.x_range(),
-            line.center().y,
-            egui::Stroke::new(1.0, theme::HAIRLINE),
-        );
-        if self.posts_loading && self.header_progress.is_none() {
-            // Activity runs along the divider, so the list below never shifts.
-            let t = (ui.input(|input| input.time) * 0.8).fract() as f32;
-            let width = line.width() * 0.22;
-            let left = line.left() + (line.width() + width) * t - width;
-            ui.painter().with_clip_rect(line).rect_filled(
-                egui::Rect::from_min_size(egui::pos2(left, line.top()), egui::vec2(width, 2.0)),
-                1.0,
-                theme::ACCENT,
-            );
-            ui.ctx().request_repaint();
-        }
+        self.summary_strip(ui);
+        ui.add_space(2.0);
     }
 
-    fn download_range_menu(&mut self, ui: &mut egui::Ui) {
-        ui.menu_button("Download range", |ui| {
-            ui.set_max_width(320.0);
-            ui.label("Download files from cached articles");
-            ui.label(theme::dim("All file types in this group's cache matching your search, including articles not shown."));
-            ui.add(
-                egui::DragValue::new(&mut self.download_limit)
-                    .range(1..=u64::MAX)
-                    .prefix("Newest "),
-            );
-            if ui.button("Download newest N articles").clicked() {
-                self.queue_group(Some(self.download_limit));
-                ui.close();
-            }
-            if ui.button("Download all cached matches").clicked() {
-                self.queue_group(None);
-                ui.close();
-            }
-        });
+    fn search_box(&mut self, ui: &mut egui::Ui) {
+        let clear = if self.search.is_empty() { 0.0 } else { 30.0 };
+        let edit = ui.add(
+            text_field(&mut self.search, "Search this group…")
+                .desired_width((ui.available_width() - clear - 20.0).max(60.0)),
+        );
+        if edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+            self.reload_posts();
+        }
+        if !self.search.is_empty() && ui.small_button("×").on_hover_text("Clear search").clicked()
+        {
+            self.search.clear();
+            self.reload_posts();
+        }
     }
 
     fn filter_menu(&mut self, ui: &mut egui::Ui) {
@@ -217,7 +140,10 @@ impl Browser {
             FeedFilter::Repair => "Repair files",
             FeedFilter::Partial => "Missing parts",
         };
-        ui.menu_button(format!("Filter: {filter_name}"), |ui| {
+        let response = chip(ui, filter_name, self.filter != FeedFilter::All)
+            .on_hover_text("Choose which cached articles are listed.");
+        menu(&response, |ui| {
+            ui.label(theme::caption("SHOW"));
             for (filter, label, description) in [
                 (FeedFilter::All, "All articles", "Show every cached article."),
                 (FeedFilter::Media, "Images and videos", "Articles containing images or videos."),
@@ -237,5 +163,138 @@ impl Browser {
                 }
             }
         });
+    }
+
+    fn dates_menu(&mut self, ui: &mut egui::Ui) {
+        let label = self.gallery_dates.label();
+        let response = chip(ui, label.as_deref().unwrap_or("Any date"), label.is_some())
+            .on_hover_text(
+                "Limit Gallery to a posting-date range. The whole cached group is searched.",
+            );
+        let now = Self::now_unix();
+        self.preview_open("dates", &response);
+        if menu(&response, |ui| self.gallery_dates.menu(ui, now)) == Some(true) {
+            self.reload_posts();
+        }
+    }
+
+    fn view_menu(&mut self, ui: &mut egui::Ui) {
+        let response = chip(ui, "View", false).on_hover_text("Tile size and automatic previews.");
+        self.preview_open("view", &response);
+        menu(&response, |ui| {
+            ui.set_width(270.0);
+            ui.label(theme::caption("TILE SIZE"));
+            let mut tile_width = self.preferences_applied.gallery_tile_width;
+            let slider = ui
+                .scope(|ui| {
+                    ui.spacing_mut().slider_width = 262.0;
+                    ui.add(
+                        egui::Slider::new(&mut tile_width, 140.0..=360.0)
+                            .show_value(false)
+                            .step_by(10.0),
+                    )
+                })
+                .inner;
+            if slider.changed() {
+                self.set_gallery_tile_width(tile_width, false);
+            }
+            if slider.drag_stopped() || (slider.changed() && !slider.dragged()) {
+                self.set_gallery_tile_width(tile_width, true);
+            }
+            ui.separator();
+            ui.checkbox(&mut self.gallery_auto, "Load previews while scrolling");
+            ui.label(theme::dim(format!(
+                "Visible media under {} MiB loads into a {} MiB memory cache. Nothing is written to disk until you save.",
+                self.preferences_applied.preview_limit_mib,
+                self.preferences_applied.preview_cache_mib
+            )));
+        });
+    }
+
+    fn more_menu(&mut self, ui: &mut egui::Ui) {
+        let response = more_button(ui, "More actions");
+        let shown = self.filtered_posts();
+        self.preview_open("more", &response);
+        menu_end(&response, |ui| {
+            // One fixed width: wrapped text must not outgrow the measured popup.
+            ui.set_width(280.0);
+            ui.label(theme::caption("SELECTION"));
+            if ui
+                .add_enabled(!shown.is_empty(), egui::Button::new("Select all shown"))
+                .clicked()
+            {
+                for index in shown.iter() {
+                    self.selection.insert(self.posts[*index].id);
+                }
+                ui.close();
+            }
+            if ui
+                .add_enabled(
+                    !self.selection.is_empty(),
+                    egui::Button::new("Clear selection"),
+                )
+                .clicked()
+            {
+                self.selection.clear();
+                ui.close();
+            }
+            ui.separator();
+            ui.label(theme::caption("DOWNLOAD WITHOUT SELECTING"));
+            ui.label(theme::dim(
+                "Every cached article in this group matching the search, including ones not listed yet.",
+            ));
+            ui.horizontal(|ui| {
+                ui.add(
+                    egui::DragValue::new(&mut self.download_limit)
+                        .range(1..=u64::MAX)
+                        .prefix("Newest "),
+                );
+                if ui.button("Download").clicked() {
+                    self.queue_group(Some(self.download_limit));
+                    ui.close();
+                }
+            });
+            if ui.button("Download all cached matches").clicked() {
+                self.queue_group(None);
+                ui.close();
+            }
+        });
+    }
+
+    /// Counts and selection actions. The strip keeps one height so ticking the
+    /// first article never moves the list under the pointer.
+    fn summary_strip(&mut self, ui: &mut egui::Ui) {
+        let shown = self.filtered_posts().len();
+        ui.allocate_ui_with_layout(
+            egui::vec2(ui.available_width(), 28.0),
+            egui::Layout::left_to_right(egui::Align::Center),
+            |ui| {
+                ui.spacing_mut().button_padding = egui::vec2(10.0, 3.0);
+                if self.selection.is_empty() {
+                    let noun = if shown == 1 { "article" } else { "articles" };
+                    ui.label(theme::dim(format!("{shown} cached {noun}")))
+                        .on_hover_text("Articles listed from your local header cache. This is not the server's total article count.");
+                } else {
+                    ui.label(
+                        egui::RichText::new(format!("{} selected", self.selection.len()))
+                            .size(14.0)
+                            .color(theme::ACCENT),
+                    );
+                    if primary(ui, "Download selected") {
+                        self.download_basket();
+                    }
+                    if link(ui, "Clear").clicked() {
+                        self.selection.clear();
+                    }
+                    ui.label(theme::dim(format!("· {shown} listed")));
+                }
+                if self.posts_loading {
+                    ui.spinner();
+                    ui.label(theme::dim("Loading cached articles…"));
+                } else if self.posts_full && link(ui, "Load more").on_hover_text("List more articles from the local cache.").clicked() {
+                    self.load_more();
+                }
+            },
+        );
     }
 }

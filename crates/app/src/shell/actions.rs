@@ -26,10 +26,6 @@ impl Browser {
         self.posts_loading = false;
         self.append_posts = false;
         self.post_request = None;
-        if self.header_task_group.is_none() {
-            self.header_progress = None;
-            self.header_cancel_pending = false;
-        }
     }
 
     fn request_posts(&mut self, group_id: i64, after: Option<(i64, i64)>) {
@@ -135,19 +131,42 @@ impl Browser {
             if self.preview_fixture {
                 return;
             }
-            self.handle.send(Command::ReadArticle(post_id));
+            // Media articles show an in-memory preview, not their body: do not
+            // download an encoded attachment only to discard it.
+            let media = self
+                .posts
+                .iter()
+                .any(|post| post.id == post_id && (post.has_image || post.has_video));
+            if media {
+                self.article_loading = false;
+            } else {
+                self.handle.send(Command::ReadArticle(post_id));
+            }
             self.request_media(&[post_id]);
         }
     }
 
+    /// Whether the group on screen has a header fetch running.
+    pub(super) fn fetching_headers(&self) -> bool {
+        self.selected_group
+            .is_some_and(|id| self.header_tasks.contains_key(&id))
+    }
+
+    /// The fetch shown in the status bar: the selected group's, else any.
+    pub(super) fn shown_header_task(&self) -> Option<i64> {
+        self.selected_group
+            .filter(|id| self.header_tasks.contains_key(id))
+            .or_else(|| self.header_tasks.keys().next().copied())
+    }
+
     pub(super) fn fetch_selected_headers(&mut self) {
-        if self.header_progress.is_some() {
-            return;
-        }
         let Some(id) = self.selected_group else {
             self.notice = "Pick a group in the sidebar first.".into();
             return;
         };
+        if self.header_tasks.contains_key(&id) {
+            return;
+        }
         let subscribed = self
             .groups
             .iter()
@@ -156,12 +175,9 @@ impl Browser {
             self.notice = "Subscribe to the group before fetching headers.".into();
             return;
         }
-        self.append_posts = false;
-        self.post_request = None;
-        self.posts_loading = true;
-        self.header_progress = Some(HeaderProgress::default());
-        self.header_task_group = Some(id);
-        self.header_cancel_pending = false;
+        // The cached list stays usable: searching and paging continue while
+        // the worker fetches in the background.
+        self.header_tasks.insert(id, HeaderProgress::default());
         let command = match self.header_scope {
             HeaderScope::New => Command::SyncGroup(id),
             HeaderScope::Latest => Command::FetchHeaders {
@@ -211,7 +227,10 @@ impl Browser {
         } else {
             "articles"
         };
-        self.notice = format!("Queued {} {noun}.", ids.len());
+        self.notice = format!(
+            "Queued {} {noun} · follow progress in Downloads.",
+            ids.len()
+        );
     }
 
     pub(super) fn download_basket(&mut self) {

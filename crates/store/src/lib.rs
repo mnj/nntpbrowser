@@ -15,4 +15,4 @@ pub use catalog::{
 pub use dateutil::parse_overview_date;
 pub use error::Error;
 pub use grouper::{classify, parse_subject, parse_subject_legacy, FileKind, ParsedSegment};
-pub use osf::{group_slug, BadSpan, HeaderStore, Record};
+pub use osf::{group_slug, BadSpan, CompactionPlan, HeaderStore, MergedRanges, Record};

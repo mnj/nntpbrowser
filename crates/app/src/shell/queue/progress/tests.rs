@@ -100,3 +100,18 @@ fn live_transfer_summary_excludes_paused_failed_cancelled_and_completed_history(
     assert!(!progress.stages.contains("failed"));
     assert!(!progress.stages.contains("paused"));
 }
+
+#[test]
+fn an_active_transfer_never_reads_as_complete_before_it_finishes() {
+    for state in ["fetching", "queued"] {
+        let job = job(state, 100, 100);
+        let progress = JobProgress::new(&job);
+        assert_eq!(progress.fraction, 0.0);
+        assert!(!progress.detail.contains("100%"));
+        let total = AggregateProgress::active(&[job]);
+        assert_eq!(total.fraction, None);
+        assert_ne!(total.compact, "100%");
+    }
+    let paused = JobProgress::new(&job("paused", 100, 100));
+    assert_eq!(paused.fraction, 1.0);
+}

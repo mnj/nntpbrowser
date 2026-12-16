@@ -187,13 +187,42 @@ impl Catalog {
                     .optional()?;
                 if let Some((done, total)) = current {
                     let done = done.saturating_add(bytes);
-                    set_progress.execute(params![done, total.max(done), job_id])?;
+                    let total = if done < total {
+                        total
+                    } else {
+                        reestimated_total(&tx, job_id, done)?
+                    };
+                    set_progress.execute(params![done, total, job_id])?;
                 }
             }
         }
         tx.commit()?;
         Ok(())
     }
+}
+
+/// The header-derived total was unknown or too small. While parts remain
+/// unwritten the total stays above `done`, so progress never reads as complete
+/// during a transfer. Runs only once the estimate is exhausted.
+fn reestimated_total(conn: &Connection, job_id: i64, done: i64) -> Result<i64, Error> {
+    let (unwritten, known_bytes, unknown, written): (i64, i64, i64, i64) = conn
+        .prepare_cached(
+            "SELECT
+                COALESCE(SUM(state!='written'), 0),
+                COALESCE(SUM(CASE WHEN state!='written' AND end>begin THEN end-begin ELSE 0 END), 0),
+                COALESCE(SUM(state!='written' AND end<=begin), 0),
+                COALESCE(SUM(state='written'), 0)
+             FROM segment WHERE job_id=?1",
+        )?
+        .query_row([job_id], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+        })?;
+    if unwritten <= 0 {
+        return Ok(done);
+    }
+    let average = (done / written.max(1)).max(1);
+    let remaining = known_bytes.saturating_add(unknown.saturating_mul(average));
+    Ok(done.saturating_add(remaining.max(unwritten)))
 }
 
 fn sql_limit(limit: usize) -> i64 {

@@ -130,7 +130,12 @@ async fn multipart_media_cache_reuses_selected_body_hydrates_full_file_and_dedup
     assert!(worker
         .cached_article_body(pid, "unrelated@test", 4096)
         .is_none());
+    // The verdict is remembered in memory; the encoded image is never cached.
     assert_eq!(hits.load(Ordering::SeqCst), 1);
+    assert!(worker
+        .cached_article_body(pid, "picture.png-1@test", usize::MAX)
+        .is_none());
+    assert!(!worker.data_dir.join("article-bodies").exists());
     assert!(std::iter::from_fn(|| events.try_recv().ok()).any(
         |event| matches!(event,Event::ArticleContent { post_id,binary:true,.. } if post_id==pid)
     ));
@@ -148,7 +153,7 @@ async fn multipart_media_cache_reuses_selected_body_hydrates_full_file_and_dedup
     }
     let job = worker.catalog.list_jobs().unwrap().remove(0);
     assert_eq!(job.state, "done");
-    assert_eq!(hits.load(Ordering::SeqCst), 2); // Selected first part was reused.
+    assert_eq!(hits.load(Ordering::SeqCst), 3); // Both parts: nothing was cached.
     let path = Path::new(&job.dest_dir).join("picture.png");
     assert_eq!(std::fs::read(&path).unwrap(), *raw);
     assert_eq!(image::image_dimensions(&path).unwrap(), (16, 8));
@@ -162,9 +167,9 @@ async fn multipart_media_cache_reuses_selected_body_hydrates_full_file_and_dedup
     let gid = worker.catalog.post_by_id(pid).unwrap().unwrap().group_id;
     worker.load_posts(gid, None, "");
     let hydrated = std::iter::from_fn(|| events.try_recv().ok()).collect::<Vec<_>>();
-    assert!(hydrated.iter().any(
-        |event| matches!(event,Event::Thumb { post_id,path } if *post_id==pid && path.is_file())
-    ));
+    // Completed media never generates a thumbnail file.
+    assert!(!worker.data_dir.join("thumbs").exists());
+    assert!(worker.catalog.thumb_for_post(pid).unwrap().is_none());
     assert!(hydrated.iter().any(|event|matches!(event,Event::MediaCached { post_id,path } if *post_id==pid && path.is_file())));
     for state in [
         "queued",
