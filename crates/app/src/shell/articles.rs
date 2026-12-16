@@ -8,9 +8,9 @@ impl Browser {
             } else if self.posts_loading {
                 "Loading articles…"
             } else if self.posts.is_empty() {
-                "No cached articles yet. Choose a range above and press Get article headers."
+                "No cached articles yet. Use Fetch headers above to load this group."
             } else {
-                "Nothing in this filter. Try All, or load older headers."
+                "Nothing matches this filter. Try All articles, or fetch older headers."
             };
             ui.label(theme::dim(sentence));
             ui.add_space(8.0);

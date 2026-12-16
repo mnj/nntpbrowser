@@ -26,52 +26,62 @@ impl Browser {
             .ctx()
             .data_mut(|data| data.get_temp::<DownloadsState>(id))
             .unwrap_or_default();
-        ui.horizontal(|ui| {
-            ui.label(theme::heading("Downloads"));
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.button("Import NZB…").clicked() {
-                    state.import_open = !state.import_open;
+        dense(ui);
+        ui.scope(|ui| {
+            ui.spacing_mut().interact_size.y = 32.0;
+            ui.horizontal(|ui| {
+                ui.label(theme::heading("Downloads"));
+                ui.add_space(8.0);
+                let pending = self.jobs.iter().filter(|job| job.state != "done").count();
+                let completed = self.jobs.len() - pending;
+                for (tab, label, count) in [
+                    (DownloadsTab::Active, "Transfers", pending),
+                    (DownloadsTab::Completed, "Completed", completed),
+                ] {
+                    if segment(ui, &format!("{label}  {count}"), state.tab == tab) {
+                        state.tab = tab;
+                    }
                 }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let picking = self.nzb_pick.is_some();
+                    if ui
+                        .add_enabled(!picking, egui::Button::new("Import NZB…"))
+                        .on_hover_text("Choose an .nzb file to download. Repair (PAR2) files are fetched automatically only when parts are missing.")
+                        .clicked()
+                    {
+                        self.choose_nzb();
+                    }
+                    ui.add(
+                        egui::TextEdit::singleline(&mut state.search)
+                            .hint_text("Search downloads…")
+                            .margin(egui::Margin::symmetric(10, 7))
+                            .desired_width((ui.available_width() - 28.0).clamp(80.0, 260.0)),
+                    );
+                });
             });
         });
-        ui.label(theme::dim("Manage transfers and saved files in one place."));
-        ui.add_space(12.0);
-        ui.horizontal_wrapped(|ui| {
-            let pending = self.jobs.iter().filter(|job| job.state != "done").count();
-            let completed = self.jobs.len() - pending;
-            for (tab, label, count) in [
-                (DownloadsTab::Active, "Transfers", pending),
-                (DownloadsTab::Completed, "Completed", completed),
-            ] {
-                if ui
-                    .selectable_label(state.tab == tab, format!("{label}  {count}"))
-                    .clicked()
-                {
-                    state.tab = tab;
-                }
-            }
-            ui.add_space(12.0);
-            ui.add(
-                egui::TextEdit::singleline(&mut state.search)
-                    .hint_text("Search downloads…")
-                    .desired_width(200.0),
-            );
-        });
-        ui.add_space(12.0);
-        if state.import_open {
+        ui.add_space(8.0);
+        if std::mem::take(&mut self.show_transfers) {
+            state.tab = DownloadsTab::Active;
+        }
+        if self.nzb_path_open {
             theme::card().show(ui, |ui| {
                 ui.horizontal(|ui| {
+                    ui.label(theme::dim("NZB path"));
                     ui.add(
                         egui::TextEdit::singleline(&mut self.nzb_path)
-                            .hint_text("Path to an .nzb file…")
-                            .desired_width((ui.available_width() - 120.0).max(80.0)),
+                            .hint_text("/path/to/file.nzb")
+                            .desired_width((ui.available_width() - 190.0).max(80.0)),
                     );
                     if primary(ui, "Import") {
-                        self.import_nzb();
+                        self.import_typed_nzb();
+                    }
+                    if ui.button("Cancel").clicked() {
+                        self.nzb_path_open = false;
                     }
                 });
             });
-            ui.add_space(12.0);
+            ui.add_space(8.0);
         }
         let query = state.search.to_lowercase();
         let jobs = self
@@ -86,21 +96,6 @@ impl Browser {
         }
         self.download_delete_dialog(ui.ctx(), &mut state);
         ui.ctx().data_mut(|data| data.insert_temp(id, state));
-    }
-
-    pub(super) fn import_nzb(&mut self) {
-        let path = PathBuf::from(self.nzb_path.trim());
-        if path.as_os_str().is_empty() {
-            self.notice = "Choose an NZB path first.".into();
-            return;
-        }
-        match std::fs::read_to_string(&path) {
-            Ok(xml) => {
-                let dest = self.configured_downloads_dir();
-                self.handle.send(Command::ImportNzb { xml, dest });
-            }
-            Err(error) => self.notice = format!("nzb file: {error}"),
-        }
     }
 }
 

@@ -14,6 +14,8 @@ struct Seed {
     segments: Vec<NewSegment>,
     header_name: Option<String>,
     error: Option<String>,
+    /// The file is a video too large to preview whole: fetch its beginning.
+    partial: bool,
 }
 
 impl Worker {
@@ -27,6 +29,7 @@ impl Worker {
             post_id,
             max_bytes,
             generation,
+            partial_video: false,
         }])
         .pop()
         .unwrap()
@@ -119,14 +122,25 @@ impl Worker {
             .catalog
             .files_for_post(intent.post_id)
             .map_err(|error| error.to_string())?;
-        let file = files
-            .into_iter()
+        let whole = files
+            .iter()
             .filter(|file| {
                 matches!(file.kind, FileKind::Image | FileKind::Video)
                     && file.size > 0
                     && (file.size as u64) < cap
             })
             .min_by_key(|file| (file.kind != FileKind::Image, file.id))
+            .cloned();
+        // A larger video can still show its opening: containers that keep
+        // their index at the front decode from a prefix.
+        let partial = whole.is_none() && intent.partial_video;
+        let file = whole
+            .or_else(|| {
+                files
+                    .into_iter()
+                    .filter(|file| partial && file.kind == FileKind::Video)
+                    .min_by_key(|file| file.id)
+            })
             .ok_or("no image or video with a known size below the preview limit")?;
         Ok(Seed {
             server,
@@ -138,6 +152,7 @@ impl Worker {
             segments: Vec::new(),
             header_name: None,
             error: None,
+            partial,
         })
     }
 }
@@ -149,7 +164,27 @@ impl Seed {
         }
         self.segments.sort_by_key(|segment| segment.part);
         self.segments.dedup_by(|a, b| a.part == b.part);
-        if self.segments.len() as i64 != self.file.expected_segments.max(1)
+        let mut size = self.file.size as u64;
+        if self.partial {
+            let leading = self
+                .segments
+                .iter()
+                .enumerate()
+                .take_while(|(index, segment)| segment.part == *index as i64 + 1)
+                .count();
+            let (wanted, estimate) = leading_parts(
+                self.cap,
+                self.file.size.max(0) as u64,
+                self.file.expected_segments.max(0) as u64,
+            );
+            self.segments.truncate(leading.min(wanted));
+            if self.segments.is_empty() {
+                return Err("the first part of this video is not in the cached headers".into());
+            }
+            size = estimate
+                .saturating_mul(self.segments.len() as u64)
+                .clamp(1, self.cap);
+        } else if self.segments.len() as i64 != self.file.expected_segments.max(1)
             || !self
                 .segments
                 .iter()
@@ -176,9 +211,39 @@ impl Seed {
             post_id: self.post.id,
             generation: self.generation,
             cap: self.cap,
-            size: self.file.size as u64,
+            size,
             identity,
             segments: self.segments,
+            partial: self.partial,
         })
+    }
+}
+
+/// How many leading parts fit below `cap`, and the estimated decoded bytes of
+/// one part. Without a known size, assume common article sizes of up to 1 MiB.
+fn leading_parts(cap: u64, size: u64, expected: u64) -> (usize, u64) {
+    const MIB: u64 = 1024 * 1024;
+    if size > 0 && expected > 0 {
+        let per_part = size.div_ceil(expected).max(1);
+        ((cap / per_part).clamp(1, 64) as usize, per_part)
+    } else {
+        ((cap / MIB).clamp(1, 8) as usize, MIB)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::leading_parts;
+
+    #[test]
+    fn leading_parts_stay_below_the_limit_and_always_include_the_first() {
+        const MIB: u64 = 1024 * 1024;
+        // 100 MiB in 200 parts: sixteen half-MiB parts fit an 8 MiB limit.
+        assert_eq!(leading_parts(8 * MIB, 100 * MIB, 200), (16, MIB / 2));
+        // One part larger than the limit is still requested; fetch rejects it.
+        assert_eq!(leading_parts(MIB, 100 * MIB, 10).0, 1);
+        assert_eq!(leading_parts(8 * MIB, 0, 0), (8, MIB));
+        assert_eq!(leading_parts(MIB / 2, 0, 5).0, 1);
+        assert_eq!(leading_parts(10 * MIB, 20 * MIB, 100_000).0, 64);
     }
 }

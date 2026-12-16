@@ -84,8 +84,12 @@ impl Browser {
             &mut self.preferences.gallery_auto,
             "Load Gallery media previews automatically",
         );
+        ui.checkbox(
+            &mut self.preferences.preview_video_start,
+            "Preview the beginning of larger videos",
+        );
         ui.label(theme::dim(
-            "Previews stay in RAM. Files are saved only when you choose Save or a download action.",
+            "Previews stay in RAM. Videos above the preview limit load only their first parts, up to that limit, and can be played in their tile. Files are saved only when you choose Save or a download action.",
         ));
     }
 
@@ -162,7 +166,6 @@ impl Browser {
                 "Article bodies",
                 self.handle.data_dir().join("article-bodies"),
             ),
-            ("Thumbnails", self.handle.data_dir().join("thumbs")),
             ("Downloads", self.configured_downloads_dir()),
             (
                 "Preferences",

@@ -190,7 +190,6 @@ impl Worker {
         if !self.recovery_current(job.id, generation) {
             return;
         }
-        self.write_thumbs(dir, job.post_id);
         if let Err(error) = self.catalog.set_job_state(job.id, "done", None) {
             self.notice(format!(
                 "job {} failed to record completion: {error}",

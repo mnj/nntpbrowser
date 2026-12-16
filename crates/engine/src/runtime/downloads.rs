@@ -32,13 +32,6 @@ impl Worker {
         }
     }
 
-    pub(super) async fn body_from_farm(
-        &mut self,
-        id: &ArticleRef,
-    ) -> Result<(i64, Vec<u8>), nntp::Error> {
-        self.body_from_farm_limited(id, usize::MAX).await
-    }
-
     pub(super) async fn body_from_farm_limited(
         &mut self,
         id: &ArticleRef,
@@ -77,7 +70,8 @@ impl Worker {
                     post_id,
                     max_bytes,
                     generation,
-                } => self.preview_media(post_id, max_bytes, generation),
+                    partial_video,
+                } => self.preview_media_with(post_id, max_bytes, generation, partial_video),
                 Command::RetainPreviewMedia {
                     post_ids,
                     generation,

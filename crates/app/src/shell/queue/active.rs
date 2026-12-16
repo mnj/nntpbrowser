@@ -57,14 +57,14 @@ impl Browser {
                                 _ => 0,
                             };
                             let width = (ui.available_width()
-                                - icons::row_width(4 + transfer_actions)
+                                - icons::row_width(2 + transfer_actions)
                                 - 8.0)
                                 .max(100.0);
                             download_title(ui, &job.name, width);
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
-                                    self.download_actions(ui, job, state);
+                                    self.download_actions(ui, job, state, false);
                                     match job.state.as_str() {
                                         "paused" => {
                                             if icons::button(ui, icons::Action::Cancel, true)

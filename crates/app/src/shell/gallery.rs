@@ -21,9 +21,9 @@ impl GridGeometry {
             ((available - TILE_GAP * (columns - 1) as f32) / columns as f32).clamp(1.0, 360.0);
         let image_height = ((tile_width - 20.0).max(1.0) * 2.0 / 3.0).round();
         let metadata = ui.fonts_mut(|fonts| {
-            fonts.row_height(&FontId::proportional(14.0)) * 2.0
-                + fonts.row_height(&FontId::proportional(12.0))
-                + 8.0
+            fonts.row_height(&FontId::proportional(14.0))
+                + fonts.row_height(&FontId::proportional(12.5))
+                + 4.0
         });
         // Explicit spacing plus the largest selected border keep actual card
         // height within show_rows' pitch, including narrow, truncated captions.
@@ -39,32 +39,6 @@ impl GridGeometry {
 
 impl Browser {
     pub(super) fn gallery(&mut self, ui: &mut egui::Ui, posts: &[usize]) {
-        ui.horizontal_wrapped(|ui| {
-            dense(ui);
-            ui.checkbox(&mut self.gallery_auto, format!("Preview media under {} MiB", self.preferences_applied.preview_limit_mib))
-                .on_hover_text(format!("Load visible images and videos into a temporary {} MiB memory cache. Use Save in the viewer to keep a file.", self.preferences_applied.preview_cache_mib));
-            ui.label(theme::dim("Tile size"));
-            let mut tile_width = self.preferences_applied.gallery_tile_width;
-            let response = ui.scope(|ui| {
-                ui.spacing_mut().slider_width = 120.0;
-                ui.add(egui::Slider::new(&mut tile_width, 140.0..=360.0)
-                    .show_value(false).step_by(10.0))
-            }).inner.on_hover_text("Resize thumbnails from compact to large.");
-            if response.changed() {
-                self.set_gallery_tile_width(tile_width, false);
-            }
-            if response.drag_stopped() || (response.changed() && !response.dragged()) {
-                self.set_gallery_tile_width(tile_width, true);
-            }
-            if ui.add_enabled(!posts.is_empty(), egui::Button::new("Select shown articles")).clicked() {
-                for index in posts {
-                    self.selection.insert(self.posts[*index].id);
-                }
-            }
-            ui.label(theme::dim(
-                "Double-click to view. Save explicitly to keep media.",
-            ));
-        });
         if posts.is_empty() {
             if self.preview_post.is_none() {
                 self.request_media(&[]);
@@ -74,7 +48,7 @@ impl Browser {
             } else if self.posts_loading {
                 "Loading articles…"
             } else if self.posts.is_empty() {
-                "No cached articles yet. Choose a range above and press Get article headers."
+                "No cached articles yet. Use Fetch headers above to load this group."
             } else {
                 "Nothing in this filter."
             }));
@@ -126,6 +100,14 @@ impl Browser {
         if near_end {
             self.load_more();
         }
+        // A tile scrolled out of view stops decoding.
+        if self
+            .playing
+            .as_ref()
+            .is_some_and(|playing| !visible.contains(&playing.post_id))
+        {
+            self.playing = None;
+        }
         // The open viewer owns request priority until it closes.
         if self.preview_post.is_none() {
             if self.gallery_auto {
@@ -150,9 +132,7 @@ impl Browser {
     ) -> egui::Rect {
         let width = geometry.tile_width;
         let key = format!("post:{}", post.id);
-        if let Some(path) = self.thumb_paths.get(&post.id).cloned() {
-            self.decode_later(key.clone(), path);
-        }
+        self.decode_saved_tile(post.id);
         let texture = self
             .preview_memory_texture(post.id, false)
             .or_else(|| self.texture(&key));
@@ -178,7 +158,8 @@ impl Browser {
                         );
                         ui.painter()
                             .rect_filled(rect, egui::CornerRadius::same(8), theme::BG);
-                        if let Some(tex) = texture {
+                        let frame = self.playback_frame(ui.ctx(), post.id);
+                        if let Some(tex) = frame.or(texture) {
                             let size = fitted(tex.size_vec2(), rect.size() - egui::vec2(8.0, 8.0));
                             let image = egui::Rect::from_center_size(rect.center(), size);
                             ui.painter().image(
@@ -248,6 +229,32 @@ impl Browser {
                                 FontId::proportional(12.0),
                                 theme::ACCENT,
                             );
+                        } else if self
+                            .media_memory
+                            .get(&post.id)
+                            .is_some_and(|preview| preview.partial)
+                            && !self.is_playing(post.id)
+                        {
+                            ui.painter().text(
+                                egui::pos2(rect.right() - 8.0, rect.top() + 8.0),
+                                egui::Align2::RIGHT_TOP,
+                                "Beginning only",
+                                FontId::proportional(12.0),
+                                theme::WARN,
+                            );
+                        }
+                        if self.playable(post.id) {
+                            let playing = self.is_playing(post.id);
+                            // Centered invitation; tucked into a corner while playing.
+                            let center = if playing {
+                                rect.left_bottom() + egui::vec2(25.0, -25.0)
+                            } else {
+                                rect.center()
+                            };
+                            if playback::play_button(ui, center, playing).clicked() {
+                                let scale = ui.ctx().pixels_per_point();
+                                self.toggle_playback(post.id, rect.size() * scale);
+                            }
                         }
                         let (status, status_color) = status_of(jobs, post);
                         ui.add_space(6.0);
@@ -272,31 +279,27 @@ impl Browser {
                                     )
                                     .truncate(),
                                 );
-                                ui.add(
-                                    egui::Label::new(theme::dim(format!(
-                                        "{}   {}",
+                                // One quiet line; only a state worth acting on
+                                // (partial, queued, failed…) gets a colour.
+                                let mut line = egui::text::LayoutJob::default();
+                                let font = FontId::proportional(12.5);
+                                line.append(
+                                    &format!(
+                                        "{} · {}",
                                         format_bytes(post.total_bytes),
-                                        format_stamp(post.posted_at)
-                                    )))
-                                    .truncate(),
+                                        age(post.posted_at, now)
+                                    ),
+                                    0.0,
+                                    egui::TextFormat::simple(font.clone(), theme::DIM),
                                 );
-                                ui.add(
-                                    egui::Label::new(
-                                        egui::RichText::new(format!(
-                                            "{}   {}   {}",
-                                            age(post.posted_at, now),
-                                            match post.segment_count {
-                                                0 => "Parts: unknown".into(),
-                                                1 => "1 part".into(),
-                                                n => format!("{n} parts"),
-                                            },
-                                            status
-                                        ))
-                                        .color(status_color)
-                                        .size(12.0),
-                                    )
-                                    .truncate(),
-                                );
+                                if status != "new" {
+                                    line.append(
+                                        &format!(" · {status}"),
+                                        0.0,
+                                        egui::TextFormat::simple(font, status_color),
+                                    );
+                                }
+                                ui.add(egui::Label::new(line).truncate());
                             });
                         });
                         if response.double_clicked() {
@@ -316,7 +319,18 @@ impl Browser {
                                 self.focus_post(post.id);
                             }
                         }
-                        response.on_hover_text(format!("{}\n{}", post.title, post.poster));
+                        response.on_hover_text(format!(
+                            "{}\n{}\n{} · {} · {}\nDouble-click to view. Nothing is saved until you choose Save.",
+                            post.title,
+                            post.poster,
+                            format_stamp(post.posted_at),
+                            format_bytes(post.total_bytes),
+                            match post.segment_count {
+                                0 => "parts unknown".into(),
+                                1 => "1 part".into(),
+                                n => format!("{n} parts"),
+                            }
+                        ));
                     });
                 })
                 .response

@@ -174,7 +174,6 @@ impl Terminal {
                     dest: crate::shell::downloads_dir(&self.handle).join(name),
                 }
             }
-            CliCommand::Preview(id) => Command::Preview(*id),
         };
         self.handle.send(engine_command);
         self.wait(command, &servers)

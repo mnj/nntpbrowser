@@ -43,15 +43,6 @@ impl Worker {
             Ok(posts) => {
                 let jobs = self.catalog.list_jobs().unwrap_or_default();
                 for post in &posts {
-                    if let Ok(Some(thumb)) = self.catalog.thumb_for_post(post.id) {
-                        let path = std::path::PathBuf::from(thumb.path);
-                        if path.is_file() {
-                            let _ = self.evt.send(Event::Thumb {
-                                post_id: post.id,
-                                path,
-                            });
-                        }
-                    }
                     self.emit_cached_media_from_jobs(post.id, &jobs);
                 }
                 let _ = self.evt.send(Event::PostsDatePage {
@@ -81,15 +72,6 @@ impl Worker {
             Ok(posts) => {
                 let jobs = self.catalog.list_jobs().unwrap_or_default();
                 for post in &posts {
-                    if let Ok(Some(thumb)) = self.catalog.thumb_for_post(post.id) {
-                        let path = std::path::PathBuf::from(thumb.path);
-                        if path.is_file() {
-                            let _ = self.evt.send(Event::Thumb {
-                                post_id: post.id,
-                                path,
-                            });
-                        }
-                    }
                     self.emit_cached_media_from_jobs(post.id, &jobs);
                 }
                 let _ = self.evt.send(Event::PostsPage {

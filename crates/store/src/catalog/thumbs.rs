@@ -1,6 +1,11 @@
 use super::*;
 
 impl Catalog {
+    /// Forget every generated thumbnail. Thumbnails are no longer stored on disk.
+    pub fn clear_thumbs(&self) -> Result<usize, Error> {
+        Ok(self.lock().execute("DELETE FROM thumb", [])?)
+    }
+
     /// Remove only this article's cached thumbnail metadata.
     pub fn remove_thumb_for_post(&self, post_id: i64) -> Result<bool, Error> {
         Ok(self

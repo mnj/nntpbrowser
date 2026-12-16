@@ -102,7 +102,7 @@ Useful primary files in the resolved Cargo registry sources include:
 - `option-ext-0.2.0/LICENSE.txt`, `webpki-roots-1.0.9/LICENSE`, ICU `LICENSE` files and `libbz2-rs-sys`'s `LICENSE`.
 - `cfg_aliases-0.2.2/NOTICES.md` for build tooling and `uds_windows-1.2.1/THIRDPARTYNOTICES` for Windows.
 
-The optional `ffmpeg`, `unrar` and `unar` tools are invoked as external programs;
+The optional `ffmpeg` (with its `ffplay`), `unrar` and `unar` tools are invoked as external programs;
 they are not Cargo dependencies or bundled by this repository. Bundling those
 executables requires a separate review of their exact builds and distribution
 terms. In particular, FFmpeg's LGPL/GPL selection depends on its enabled parts:

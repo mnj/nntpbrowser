@@ -144,3 +144,8 @@ pub fn heading(text: &str) -> egui::RichText {
 pub fn dim(text: impl Into<String>) -> egui::RichText {
     egui::RichText::new(text).color(DIM).size(14.0)
 }
+
+/// Small uppercase section label used inside menus and panes.
+pub fn caption(text: impl Into<String>) -> egui::RichText {
+    egui::RichText::new(text).color(DIM).size(11.0)
+}

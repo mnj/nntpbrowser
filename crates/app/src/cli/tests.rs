@@ -110,7 +110,6 @@ fn all_id_commands_parse_without_a_server() {
         "pause",
         "resume",
         "cancel",
-        "preview",
     ] {
         assert!(parse(&[name, "42"]).unwrap().is_some());
         for id in ["0", "-1", "no", "9223372036854775808"] {

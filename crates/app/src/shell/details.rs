@@ -17,13 +17,9 @@ impl Browser {
         let height = ui.available_height();
         theme::card().show(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.label(
-                    egui::RichText::new("ARTICLE DETAILS")
-                        .size(11.0)
-                        .color(theme::DIM),
-                );
+                ui.label(theme::caption("ARTICLE"));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if primary(ui, "Download this article") {
+                    if primary(ui, "Download") {
                         self.download_ids(&[post.id]);
                     }
                 });
@@ -97,9 +93,7 @@ impl Browser {
 
     pub(super) fn preview_column(&mut self, ui: &mut egui::Ui, post: &PostRow) {
         let key = format!("post:{}", post.id);
-        if let Some(path) = self.thumb_paths.get(&post.id).cloned() {
-            self.decode_later(key.clone(), path);
-        }
+        self.decode_saved_tile(post.id);
         let media_key = format!("full:media:{}", post.id);
         if let Some(path) = self
             .media_paths
@@ -150,7 +144,10 @@ impl Browser {
                 self.preview_post = Some(post.id);
             }
         }
-        if self.media_memory.contains_key(&post.id)
+        if self
+            .media_memory
+            .get(&post.id)
+            .is_some_and(|preview| !preview.partial)
             && !self.media_paths.contains_key(&post.id)
             && ui
                 .add_enabled(
@@ -212,11 +209,7 @@ impl Browser {
             .size(13.0),
         );
         ui.add_space(6.0);
-        ui.label(
-            egui::RichText::new(format!("FILES  ({})", self.files.len()))
-                .size(11.0)
-                .color(theme::DIM),
-        );
+        ui.label(theme::caption(format!("FILES  ({})", self.files.len())));
         let files = self.files.clone();
         if files.is_empty() {
             ui.label(theme::dim("No files recorded for this article."));

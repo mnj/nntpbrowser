@@ -250,7 +250,7 @@ impl Worker {
         self.emit_jobs();
     }
 
-    fn write_transfer(
+    pub(super) fn write_transfer(
         &self,
         job: &JobRow,
         segment: &SegmentRow,
@@ -275,9 +275,32 @@ impl Worker {
             .set_segment_state(segment.id, "written", (server != 0).then_some(server))
             .map_err(|error| error.to_string())?;
         let done = job.bytes_done.saturating_add(part.data.len() as i64);
+        let total = if done < job.bytes_total {
+            job.bytes_total
+        } else {
+            self.reestimated_total(job.id, done)?
+        };
         self.catalog
-            .set_job_progress(job.id, done, job.bytes_total.max(done))
+            .set_job_progress(job.id, done, total)
             .map_err(|error| error.to_string())
+    }
+
+    /// The header-derived total was unknown or too small. While parts remain
+    /// unwritten the total stays above `done`, so progress never reads as
+    /// complete during a transfer. Runs only once the estimate is exhausted.
+    fn reestimated_total(&self, job_id: i64, done: i64) -> Result<i64, String> {
+        let left = self
+            .catalog
+            .job_remaining_estimate(job_id)
+            .map_err(|error| error.to_string())?;
+        if left.unwritten <= 0 {
+            return Ok(done);
+        }
+        let average = (done / left.written.max(1)).max(1);
+        let remaining = left
+            .unwritten_known_bytes
+            .saturating_add(left.unwritten_unknown.saturating_mul(average));
+        Ok(done.saturating_add(remaining.max(left.unwritten)))
     }
 }
 

@@ -48,59 +48,63 @@ impl DateFilter {
                 && self.until.is_none_or(|until| posted_at <= until))
     }
 
-    pub(in crate::shell) fn show(&mut self, ui: &mut egui::Ui, now: i64) -> bool {
+    /// Compact toolbar label; `None` while every date is shown.
+    pub(in crate::shell) fn label(&self) -> Option<String> {
+        match self.preset {
+            Preset::All => None,
+            Preset::Custom => Some(match (self.from, self.until) {
+                (Some(from), Some(until)) => {
+                    format!("{} – {}", day_label(from), day_label(until))
+                }
+                (Some(from), None) => format!("From {}", day_label(from)),
+                (None, Some(until)) => format!("Until {}", day_label(until)),
+                (None, None) => Preset::Custom.label().into(),
+            }),
+            preset => Some(preset.label().into()),
+        }
+    }
+
+    /// Popup contents. Returns true when the applied bounds changed.
+    pub(in crate::shell) fn menu(&mut self, ui: &mut egui::Ui, now: i64) -> bool {
         let before = self.bounds();
-        let old_preset = self.preset;
-        ui.horizontal_wrapped(|ui| {
-            dense(ui);
-            ui.label(theme::dim("Posted"));
-            egui::ComboBox::from_id_salt("gallery-date-preset")
-                .width(138.0)
-                .selected_text(self.preset.label())
-                .show_ui(ui, |ui| {
-                    for preset in [
-                        Preset::All,
-                        Preset::Today,
-                        Preset::Week,
-                        Preset::Month,
-                        Preset::Custom,
-                    ] {
-                        ui.selectable_value(&mut self.preset, preset, preset.label());
-                    }
-                });
-            if self.preset != old_preset {
-                self.apply_preset(now);
-            }
+        ui.set_min_width(248.0);
+        ui.label(theme::caption("POSTED (UTC)"));
+        for preset in [
+            Preset::All,
+            Preset::Today,
+            Preset::Week,
+            Preset::Month,
+            Preset::Custom,
+        ] {
             if ui
-                .add_enabled(
-                    self.preset != Preset::All || self.error.is_some(),
-                    egui::Button::new("Clear dates"),
-                )
+                .selectable_label(self.preset == preset, preset.label())
                 .clicked()
+                && self.preset != preset
             {
-                self.clear();
+                self.preset = preset;
+                self.apply_preset(now);
+                if preset != Preset::Custom {
+                    ui.close();
+                }
             }
-            ui.label(theme::dim("UTC"));
-        });
+        }
         if self.preset == Preset::Custom {
+            ui.separator();
             let mut apply = false;
-            ui.horizontal_wrapped(|ui| {
-                dense(ui);
-                ui.label(theme::dim("From"));
-                let from = ui.add(
-                    egui::TextEdit::singleline(&mut self.from_text)
-                        .hint_text("YYYY-MM-DD")
-                        .desired_width(112.0),
-                );
-                ui.label(theme::dim("To"));
-                let until = ui.add(
-                    egui::TextEdit::singleline(&mut self.until_text)
-                        .hint_text("YYYY-MM-DD")
-                        .desired_width(112.0),
-                );
-                apply = ui.button("Apply dates").clicked()
-                    || ((from.lost_focus() || until.lost_focus())
-                        && ui.input(|input| input.key_pressed(egui::Key::Enter)));
+            for (label, text) in [("From", &mut self.from_text), ("To", &mut self.until_text)] {
+                ui.horizontal(|ui| {
+                    ui.add_sized([44.0, 20.0], egui::Label::new(theme::dim(label)));
+                    let edit = ui.add(
+                        egui::TextEdit::singleline(text)
+                            .hint_text("YYYY-MM-DD")
+                            .desired_width(128.0),
+                    );
+                    apply |=
+                        edit.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
+                });
+            }
+            ui.horizontal(|ui| {
+                apply |= ui.button("Apply").clicked();
                 ui.label(theme::dim("End date included"));
             });
             if apply {

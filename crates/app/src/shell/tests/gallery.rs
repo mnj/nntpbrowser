@@ -89,7 +89,8 @@ fn paint(
 }
 
 fn render(ctx: &egui::Context, browser: &mut Browser, offset: f32) -> HashSet<i64> {
-    paint(ctx, browser, offset, egui::vec2(500.0, 500.0)).titles
+    // Two full rows of tiles; a taller viewport would legitimately show a third.
+    paint(ctx, browser, offset, egui::vec2(500.0, 400.0)).titles
 }
 
 #[test]

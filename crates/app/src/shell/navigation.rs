@@ -40,10 +40,19 @@ impl Browser {
                 if ui.button("Settings").clicked() {
                     self.options_open = true;
                 }
-                if nav_tab(ui, "Downloads", self.screen == Screen::Queue) {
+                let active = self.jobs.iter().filter(|job| is_active(&job.state)).count();
+                let label = if active > 0 {
+                    format!("Downloads  {active}")
+                } else {
+                    "Downloads".into()
+                };
+                if nav_tab(ui, &label, self.screen == Screen::Queue) {
                     self.screen = Screen::Queue;
                     self.overlay = None;
                     self.preview_post = None;
+                    if active > 0 {
+                        self.show_transfers = true;
+                    }
                 }
             });
         });

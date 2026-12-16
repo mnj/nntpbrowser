@@ -37,7 +37,9 @@ mod library_cache;
 mod lightbox;
 mod media;
 mod navigation;
+mod nzb_import;
 mod options;
+mod playback;
 mod preferences;
 mod process_stats;
 mod queue;
@@ -197,6 +199,8 @@ pub struct Browser {
     preferences_applied: preferences::Preferences,
     #[cfg(feature = "ui-preview")]
     preview_fixture: bool,
+    /// Layout-review fixture: keep one named toolbar menu open.
+    preview_menu: Option<&'static str>,
     #[cfg(feature = "ui-preview")]
     preview_speed_tooltip: bool,
     #[cfg(feature = "ui-preview")]
@@ -274,7 +278,13 @@ pub struct Browser {
     group_fetching: Option<i64>,
     group_fetch_at: Option<Instant>,
     nzb_path: String,
-    thumb_paths: HashMap<i64, PathBuf>,
+    /// Pending system file-dialog result for Import NZB.
+    nzb_pick: Option<Receiver<Result<Option<PathBuf>, String>>>,
+    /// Open Downloads on the Transfers tab at the next frame.
+    show_transfers: bool,
+    nzb_path_open: bool,
+    /// The one Gallery tile currently playing its in-memory video.
+    playing: Option<playback::Playing>,
     textures: HashMap<String, TextureHandle>,
     texture_order: VecDeque<String>,
     decoding: HashSet<String>,
@@ -323,6 +333,7 @@ impl Browser {
             preferences,
             #[cfg(feature = "ui-preview")]
             preview_fixture: false,
+            preview_menu: None,
             #[cfg(feature = "ui-preview")]
             preview_speed_tooltip: false,
             #[cfg(feature = "ui-preview")]
@@ -404,7 +415,10 @@ impl Browser {
             group_fetching: None,
             group_fetch_at: None,
             nzb_path: String::new(),
-            thumb_paths: HashMap::new(),
+            nzb_pick: None,
+            show_transfers: false,
+            nzb_path_open: false,
+            playing: None,
             textures: HashMap::new(),
             texture_order: VecDeque::new(),
             decoding: HashSet::new(),
@@ -427,6 +441,7 @@ impl eframe::App for Browser {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         ui.ctx().set_zoom_factor(self.preferences_applied.ui_scale);
         self.pump(ui.ctx());
+        self.pump_nzb_import(ui.ctx());
         ui.ctx().request_repaint_after(Duration::from_millis(80));
         if self.preview_post.is_some() && ui.input(|input| input.key_pressed(egui::Key::Escape)) {
             self.preview_post = None;
@@ -460,6 +475,9 @@ impl eframe::App for Browser {
             .frame(theme::content())
             .show(ui, |ui| self.content(ui));
         self.lightbox(ui.ctx());
+        if self.screen != Screen::Browse || self.view != BrowseView::Gallery {
+            self.playing = None;
+        }
         if self.preview_post.is_none()
             && (self.screen != Screen::Browse || self.view != BrowseView::Gallery)
         {

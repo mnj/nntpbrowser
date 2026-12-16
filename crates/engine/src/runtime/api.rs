@@ -84,17 +84,16 @@ pub enum Command {
         job_id: i64,
         remove_files: bool,
     },
-    Preview(i64),
-    /// Queue known-size images/videos for the Gallery, without ancillary files.
-    CacheMedia {
-        post_id: i64,
-        max_bytes: u64,
-    },
+    /// Remove finished history entries whose output folder no longer exists.
+    PruneMissingDownloads,
     ReadArticle(i64),
     PreviewMedia {
         post_id: i64,
         max_bytes: u64,
         generation: u64,
+        /// When the article's video exceeds `max_bytes`, load its leading
+        /// parts (at most `max_bytes`) instead of failing.
+        partial_video: bool,
     },
     PreviewContext(u64),
     /// Stop queued/in-flight previews outside the current Gallery viewport.
@@ -238,6 +237,10 @@ pub enum Event {
         job_id: i64,
         error: String,
     },
+    /// Reply to [`Command::PruneMissingDownloads`], sent even when nothing was removed.
+    DownloadsPruned {
+        removed: usize,
+    },
     GroupSample {
         server_id: i64,
         groups: Vec<ListedGroup>,
@@ -245,10 +248,6 @@ pub enum Event {
         done: bool,
     },
     Notice(String),
-    Thumb {
-        post_id: i64,
-        path: PathBuf,
-    },
     MediaCached {
         post_id: i64,
         path: PathBuf,
@@ -271,6 +270,9 @@ pub enum Event {
         generation: u64,
         name: String,
         bytes: std::sync::Arc<[u8]>,
+        /// Only the beginning of a video larger than the preview limit. It
+        /// can make a poster or be played, but can never be saved as the file.
+        partial: bool,
     },
     PreviewMediaProgress {
         post_id: i64,

@@ -82,6 +82,13 @@ impl Browser {
                 task_progress(ui, left, &format!("Downloads · {}", progress.compact),
                     &format!("{}\n{}\n{notice}", progress.detail, progress.stages),
                     progress.fraction.unwrap_or(0.0), progress.animate, progress.color);
+                if ui.interact(left, ui.id().with("status-downloads"), egui::Sense::click())
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                    .on_hover_text(format!("{}\n{}\nClick to follow these transfers", progress.detail, progress.stages))
+                    .clicked()
+                {
+                    self.open_transfers();
+                }
             } else {
                 clip_text(ui, left, &notice, if is_error { theme::DANGER } else { theme::DIM },
                     FontId::proportional(13.0));

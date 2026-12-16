@@ -29,6 +29,7 @@ async fn assemble_preview(
     let mut received = 0u64;
     let mut uu_mode = None;
     let mut uu_bodies = BTreeMap::new();
+    let mut pieces = Vec::new();
     let encoded_cap = (request.cap * 2 + 65_536) as usize;
     let progress = |received, total| {
         let _ = events.send(Event::PreviewMediaProgress {
@@ -90,6 +91,10 @@ async fn assemble_preview(
             };
             uu_mode = Some(decode::is_uuencode_fragment(first));
         }
+        if request.partial && uu_mode == Some(true) {
+            // UU continuations carry no offsets or framing to cut safely.
+            return Err("the beginning of a uuencoded video cannot be previewed".into());
+        }
         for (index, bodies) in std::mem::take(&mut ready) {
             if uu_mode == Some(true) {
                 uu_bodies.insert(index, bodies);
@@ -98,6 +103,13 @@ async fn assemble_preview(
             for body in bodies {
                 let part = decode::decode_body_limited(&body, request.cap as usize)
                     .map_err(|error| error.to_string())?;
+                if request.partial {
+                    validate_name(&part, request)?;
+                    received = received.saturating_add(part.data.len() as u64);
+                    progress(received.min(request.size), request.size);
+                    pieces.push((part.begin, part.data));
+                    continue;
+                }
                 let end = part
                     .begin
                     .checked_add(part.data.len() as u64)
@@ -133,6 +145,11 @@ async fn assemble_preview(
                 progress(received, declared.unwrap_or(request.size));
             }
         }
+    }
+    if request.partial {
+        let prefix = join_prefix(pieces, request.cap as usize)?;
+        progress(prefix.len() as u64, prefix.len() as u64);
+        return Ok(Arc::from(prefix));
     }
     if uu_mode == Some(true) {
         let uu_bodies = uu_bodies.into_values().flatten().collect::<Vec<_>>();
@@ -171,4 +188,38 @@ fn validate_name(part: &decode::Part, request: &PreviewRequest) -> Result<(), St
         ));
     }
     Ok(())
+}
+
+/// Join decoded parts into the file's contiguous beginning, at most `cap`
+/// bytes. A gap ends the prefix: later bytes would sit at the wrong offset.
+fn join_prefix(mut pieces: Vec<(u64, Vec<u8>)>, cap: usize) -> Result<Vec<u8>, String> {
+    pieces.sort_by_key(|(begin, _)| *begin);
+    let mut prefix = Vec::new();
+    for (begin, data) in pieces {
+        if begin != prefix.len() as u64 || prefix.len() >= cap {
+            break;
+        }
+        let room = cap - prefix.len();
+        prefix.extend_from_slice(&data[..data.len().min(room)]);
+    }
+    if prefix.is_empty() {
+        return Err("the beginning of this video is unavailable".into());
+    }
+    Ok(prefix)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::join_prefix;
+
+    #[test]
+    fn prefix_is_contiguous_from_zero_and_never_exceeds_the_cap() {
+        let parts = vec![(3, b"def".to_vec()), (0, b"abc".to_vec())];
+        assert_eq!(join_prefix(parts.clone(), 100).unwrap(), b"abcdef");
+        assert_eq!(join_prefix(parts, 4).unwrap(), b"abcd");
+        let gap = vec![(0, b"abc".to_vec()), (5, b"xyz".to_vec())];
+        assert_eq!(join_prefix(gap, 100).unwrap(), b"abc");
+        assert!(join_prefix(vec![(3, b"def".to_vec())], 100).is_err());
+        assert!(join_prefix(Vec::new(), 100).is_err());
+    }
 }

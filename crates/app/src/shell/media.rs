@@ -7,6 +7,8 @@ pub(super) struct MemoryPreview {
     pub(super) name: String,
     pub(super) bytes: Arc<[u8]>,
     pub(super) version: u64,
+    /// Only the beginning of a larger video: playable, never savable.
+    pub(super) partial: bool,
 }
 
 impl MemoryPreview {
@@ -54,7 +56,8 @@ impl Browser {
                     (post.has_image || post.has_video)
                         && (post.file_count > 1
                             || (post.total_bytes > 0
-                                && (post.total_bytes as u64) < self.preview_limit()))
+                                && (post.total_bytes as u64) < self.preview_limit())
+                            || (post.has_video && self.preferences_applied.preview_video_start))
                 });
             if !eligible
                 || self.media_evicted.contains(&id)
@@ -72,15 +75,32 @@ impl Browser {
                 post_id: id,
                 max_bytes: self.preview_limit(),
                 generation: self.media_generation,
+                partial_video: self.preferences_applied.preview_video_start,
             });
         }
     }
 
+    #[cfg(any(test, feature = "ui-preview"))]
     pub(super) fn on_memory_preview(&mut self, id: i64, name: String, bytes: Arc<[u8]>) {
+        self.store_memory_preview(id, name, bytes, false);
+    }
+
+    pub(super) fn store_memory_preview(
+        &mut self,
+        id: i64,
+        name: String,
+        bytes: Arc<[u8]>,
+        partial: bool,
+    ) {
         self.media_pending.remove(&id);
         self.media_progress.remove(&id);
         self.media_errors.remove(&id);
-        if bytes.is_empty() || bytes.len() as u64 >= self.preview_limit() {
+        // A whole file is always below the limit; a leading part may reach it.
+        let limit = self.preview_limit();
+        if bytes.is_empty()
+            || bytes.len() as u64 > limit
+            || (!partial && bytes.len() as u64 == limit)
+        {
             self.media_errors
                 .insert(id, "Media preview exceeds its memory limit.".into());
             return;
@@ -95,6 +115,7 @@ impl Browser {
                 name,
                 bytes,
                 version: self.media_version,
+                partial,
             },
         );
         self.media_order.push_back(id);
@@ -118,6 +139,7 @@ impl Browser {
     }
 
     pub(super) fn evict_memory_preview(&mut self, id: i64) {
+        self.stop_playback(id);
         if let Some(preview) = self.media_memory.remove(&id) {
             self.media_memory_bytes = self.media_memory_bytes.saturating_sub(preview.bytes.len());
             for key in [preview.key(id, false), preview.key(id, true)] {
@@ -147,7 +169,12 @@ impl Browser {
     }
 
     pub(super) fn save_memory_preview(&mut self, id: i64) {
-        if self.media_memory.contains_key(&id) && self.media_saving.insert(id) {
+        if self
+            .media_memory
+            .get(&id)
+            .is_some_and(|preview| !preview.partial)
+            && self.media_saving.insert(id)
+        {
             self.handle.send(Command::SavePreviewMedia {
                 post_id: id,
                 generation: self.media_generation,
@@ -172,12 +199,28 @@ impl Browser {
             return;
         }
         self.media_paths.insert(id, path.clone());
-        let key = format!("full:media:{id}");
-        self.textures.remove(&key);
-        self.texture_order.retain(|have| have != &key);
-        self.decode_failed.remove(&key);
-        if self.decoding.contains(&key) {
-            self.decode_refresh.insert(key, path);
+        // Tiles and the viewer decode the saved file itself: no thumbnail is
+        // ever written next to it or into the data directory.
+        for key in [format!("full:media:{id}"), format!("post:{id}")] {
+            self.textures.remove(&key);
+            self.texture_order.retain(|have| have != &key);
+            self.decode_failed.remove(&key);
+            if self.decoding.contains(&key) {
+                self.decode_refresh.insert(key, path.clone());
+            }
+        }
+    }
+
+    /// Decode an explicitly saved image for its small tile, off the UI thread.
+    pub(super) fn decode_saved_tile(&mut self, id: i64) {
+        let image = |p: &Path| engine::classify(&p.to_string_lossy()) == engine::FileKind::Image;
+        if let Some(path) = self
+            .media_paths
+            .get(&id)
+            .filter(|path| image(path))
+            .cloned()
+        {
+            self.decode_later(format!("post:{id}"), path);
         }
     }
 }

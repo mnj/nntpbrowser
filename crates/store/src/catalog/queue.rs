@@ -104,6 +104,22 @@ impl Catalog {
         Ok(removed)
     }
 
+    /// Remove several queue/history entries in one transaction. Returns the
+    /// number of entries that existed.
+    pub fn delete_jobs(&self, ids: &[i64]) -> Result<usize, Error> {
+        let mut conn = self.lock();
+        let tx = conn.transaction()?;
+        let mut removed = 0;
+        {
+            let mut stmt = tx.prepare_cached("DELETE FROM job WHERE id=?1")?;
+            for id in ids {
+                removed += stmt.execute([id])?;
+            }
+        }
+        tx.commit()?;
+        Ok(removed)
+    }
+
     /// Record an explicitly saved preview as completed download history. The
     /// caller writes the file first; preview browsing never calls this method.
     pub fn record_saved_file(
@@ -167,6 +183,27 @@ impl Catalog {
             params![bytes_done, bytes_total, id],
         )?;
         Ok(())
+    }
+
+    /// Aggregate counts for re-estimating a job's total size without loading
+    /// its segments.
+    pub fn job_remaining_estimate(&self, job_id: i64) -> Result<RemainingEstimate, Error> {
+        Ok(self.lock().prepare_cached(
+            "SELECT
+                COALESCE(SUM(state!='written'), 0),
+                COALESCE(SUM(CASE WHEN state!='written' AND end>begin THEN end-begin ELSE 0 END), 0),
+                COALESCE(SUM(state!='written' AND end<=begin), 0),
+                COALESCE(SUM(state='written'), 0)
+             FROM segment WHERE job_id=?1",
+        )?
+        .query_row([job_id], |row| {
+            Ok(RemainingEstimate {
+                unwritten: row.get(0)?,
+                unwritten_known_bytes: row.get(1)?,
+                unwritten_unknown: row.get(2)?,
+                written: row.get(3)?,
+            })
+        })?)
     }
 
     pub fn segments_for_job(&self, job_id: i64) -> Result<Vec<SegmentRow>, Error> {

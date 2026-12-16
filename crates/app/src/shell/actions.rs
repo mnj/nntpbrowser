@@ -133,7 +133,17 @@ impl Browser {
             if self.preview_fixture {
                 return;
             }
-            self.handle.send(Command::ReadArticle(post_id));
+            // Media articles show an in-memory preview, not their body: do not
+            // download an encoded attachment only to discard it.
+            let media = self
+                .posts
+                .iter()
+                .any(|post| post.id == post_id && (post.has_image || post.has_video));
+            if media {
+                self.article_loading = false;
+            } else {
+                self.handle.send(Command::ReadArticle(post_id));
+            }
             self.request_media(&[post_id]);
         }
     }
@@ -209,7 +219,10 @@ impl Browser {
         } else {
             "articles"
         };
-        self.notice = format!("Queued {} {noun}.", ids.len());
+        self.notice = format!(
+            "Queued {} {noun} · follow progress in Downloads.",
+            ids.len()
+        );
     }
 
     pub(super) fn download_basket(&mut self) {

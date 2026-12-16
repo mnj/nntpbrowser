@@ -235,12 +235,6 @@ impl Terminal {
                             complete = true;
                         }
                     }
-                    Event::Thumb { post_id, path } => {
-                        if matches!(command, CliCommand::Preview(id) if id == post_id) {
-                            self.print(path.display().to_string());
-                            complete = true;
-                        }
-                    }
                     Event::GroupRows { .. } | Event::PostsPage { .. } => unreachable!(),
                     Event::HeaderFetchFinished { group_id, error } => {
                         if matches!(&command, CliCommand::Sync { group_id: requested, .. } if *requested == group_id)
@@ -284,6 +278,7 @@ impl Terminal {
                     | Event::PostsDatePage { .. }
                     | Event::PostsDateFailed { .. }
                     | Event::MediaCacheFailed { .. }
+                    | Event::DownloadsPruned { .. }
                     | Event::PreviewMediaReady { .. }
                     | Event::PreviewMediaProgress { .. }
                     | Event::PreviewMediaFailed { .. }

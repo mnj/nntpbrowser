@@ -1,4 +1,4 @@
-//! Resize a finished image to a JPEG thumbnail. Never call this on the UI thread.
+//! Decode and scale images for in-memory textures. Never call this on the UI thread.
 
 use std::{io::Cursor, path::Path};
 
@@ -6,8 +6,9 @@ use image::imageops::FilterType;
 use image::GenericImageView;
 use thiserror::Error;
 
+mod stream;
 mod video;
-pub use video::write_video_jpeg;
+pub use stream::{VideoFrame, VideoStream, STREAM_FPS};
 
 const RAM_IMAGE_BUDGET: u64 = 64 * 1024 * 1024;
 
@@ -19,21 +20,6 @@ pub enum ThumbError {
     Video(String),
     #[error("io: {0}")]
     Io(#[from] std::io::Error),
-}
-
-/// Longest edge becomes `max_edge` pixels. Returns the written pixel size.
-pub fn write_jpeg(src: &Path, dest: &Path, max_edge: u32) -> Result<(u32, u32), ThumbError> {
-    let (width, height, pixels) = load_rgba_scaled(src, max_edge)?;
-    let resized = image::RgbaImage::from_raw(width, height, pixels)
-        .ok_or_else(|| ThumbError::Image("invalid image dimensions".into()))?;
-    if let Some(parent) = dest.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    image::DynamicImage::ImageRgba8(resized)
-        .to_rgb8()
-        .save(dest)
-        .map_err(|err| ThumbError::Image(err.to_string()))?;
-    Ok((width, height))
 }
 
 /// Decode an image file to RGBA bytes for an egui texture.
@@ -180,7 +166,6 @@ mod tests {
         ));
         image::RgbaImage::new(16_385, 1).save(&path).unwrap();
         assert!(load_rgba_scaled(&path, 512).is_err());
-        assert!(write_jpeg(&path, &path.with_extension("jpg"), 256).is_err());
         std::fs::remove_file(path).unwrap();
     }
 }

@@ -294,21 +294,18 @@ fn media_failures_retry_after_updated_headers_and_server_removal_drops_cached_id
     browser
         .media_paths
         .insert(1, PathBuf::from("old-image.jpg"));
-    browser
-        .thumb_paths
-        .insert(1, PathBuf::from("old-thumb.jpg"));
     browser.on_event(Event::Servers(Vec::new()));
-    assert!(browser.media_paths.is_empty() && browser.thumb_paths.is_empty());
+    assert!(browser.media_paths.is_empty());
 }
 
 #[test]
-fn a_new_thumbnail_recovers_decode_failure_and_defers_stale_pixels() {
+fn a_saved_file_recovers_tile_decode_failure_and_defers_stale_pixels() {
     let mut browser = browser();
     let key = "post:1".to_owned();
     browser.decode_failed.insert(key.clone());
     browser.decoding.insert(key.clone());
-    let path = browser.handle.data_dir().join("replaced-thumbnail.jpg");
-    browser.on_event(Event::Thumb {
+    let path = browser.handle.data_dir().join("saved-image.jpg");
+    browser.on_event(Event::MediaCached {
         post_id: 1,
         path: path.clone(),
     });
@@ -362,6 +359,7 @@ mod gallery;
 mod header_cancel;
 mod library;
 mod options;
+mod playback;
 mod speeds;
 mod unsubscribe;
 
@@ -411,6 +409,7 @@ fn gallery_memory_events_ignore_stale_context_without_consuming_pending_requests
         generation: 3,
         name: "old.jpg".into(),
         bytes: Arc::from(&b"old"[..]),
+        partial: false,
     });
     browser.on_event(Event::PreviewMediaFailed {
         post_id: 1,
@@ -431,6 +430,7 @@ fn gallery_memory_events_ignore_stale_context_without_consuming_pending_requests
         generation: 4,
         name: "new.jpg".into(),
         bytes: Arc::from(&b"new"[..]),
+        partial: false,
     });
     assert!(!browser.media_pending.contains(&1));
     assert!(browser.media_progress.is_empty());
@@ -508,19 +508,16 @@ fn removing_download_history_keeps_cached_files_but_file_deletion_clears_disk_pr
     browser
         .media_paths
         .insert(1, PathBuf::from(&browser.jobs[0].dest_path));
-    browser
-        .thumb_paths
-        .insert(1, PathBuf::from("/tmp/nntpbrowser-owned/thumbs/1.jpg"));
     browser.on_memory_preview(1, "image.jpg".into(), Arc::from(&b"ram"[..]));
     browser.on_event(Event::DownloadDeleted {
         job_id: 5,
         remove_files: false,
     });
-    assert!(browser.media_paths.contains_key(&1) && browser.thumb_paths.contains_key(&1));
+    assert!(browser.media_paths.contains_key(&1));
     browser.on_event(Event::DownloadDeleted {
         job_id: 5,
         remove_files: true,
     });
-    assert!(!browser.media_paths.contains_key(&1) && !browser.thumb_paths.contains_key(&1));
+    assert!(!browser.media_paths.contains_key(&1));
     assert_eq!(&*browser.media_memory[&1].bytes, b"ram");
 }

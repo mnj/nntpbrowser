@@ -100,6 +100,18 @@ pub struct NewSegment {
     pub article: Option<i64>,
 }
 
+/// Segment totals of one job, split by whether a part has been written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RemainingEstimate {
+    /// Segments not yet written, in any state.
+    pub unwritten: i64,
+    /// Summed header-estimated size of unwritten segments with a known size.
+    pub unwritten_known_bytes: i64,
+    /// Unwritten segments without a size estimate.
+    pub unwritten_unknown: i64,
+    pub written: i64,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct JobRow {
     pub id: i64,

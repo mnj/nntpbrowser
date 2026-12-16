@@ -25,7 +25,6 @@ No arguments launches the desktop window.
   resume JOB_ID
   cancel JOB_ID
   nzb PATH
-  preview POST_ID
 
 NNTP_PASSWORD supplies a server password when --password is omitted.
 The desktop and CLI share the default data directory.
@@ -69,7 +68,6 @@ pub enum CliCommand {
     Resume(i64),
     Cancel(i64),
     Nzb(PathBuf),
-    Preview(i64),
 }
 
 /// Parse a command, returning `None` when the GUI should launch.
@@ -91,7 +89,6 @@ pub fn parse_cli(args: &[String]) -> Result<Option<CliCommand>, String> {
         "pause" => CliCommand::Pause(one_id(tail)?),
         "resume" => CliCommand::Resume(one_id(tail)?),
         "cancel" => CliCommand::Cancel(one_id(tail)?),
-        "preview" => CliCommand::Preview(one_id(tail)?),
         "groups" => {
             let server_id = first_id(tail)?;
             let wildmat = optional_text(&tail[1..], "--wildmat", "*")?;

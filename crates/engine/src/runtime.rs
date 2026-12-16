@@ -20,9 +20,9 @@ mod downloads;
 mod ensure_headers;
 mod finalize;
 mod header_wait;
+mod legacy_cache;
 mod manage_downloads;
 mod media;
-mod previews;
 mod queue;
 mod ram;
 mod recovery;
@@ -54,6 +54,7 @@ struct Worker {
     preview_wanted: Option<HashSet<i64>>,
     preview_pending: HashSet<(i64, u64)>,
     preview_cache: VecDeque<ram::CachedMedia>,
+    binary_articles: VecDeque<(i64, String)>,
     paused: HashSet<i64>,
     cancelled: HashSet<i64>,
     cmd_rx: Receiver<Command>,
@@ -112,6 +113,7 @@ async fn run_worker(data_dir: PathBuf, cmd_rx: Receiver<Command>, evt: Unbounded
         preview_wanted: None,
         preview_pending: HashSet::new(),
         preview_cache: VecDeque::new(),
+        binary_articles: VecDeque::new(),
         paused: HashSet::new(),
         cancelled: HashSet::new(),
         cmd_rx,
@@ -120,6 +122,7 @@ async fn run_worker(data_dir: PathBuf, cmd_rx: Receiver<Command>, evt: Unbounded
         downloads,
     };
     worker.stop_legacy_media_jobs();
+    worker.remove_legacy_generated_images();
     worker.cleanup_completed_uu_stages();
     worker.emit_servers();
     worker.emit_jobs();
@@ -235,14 +238,14 @@ impl Worker {
                 job_id,
                 remove_files,
             } => self.delete_download(job_id, remove_files),
-            Command::Preview(id) => self.preview(id).await,
-            Command::CacheMedia { post_id, max_bytes } => self.cache_media(post_id, max_bytes),
+            Command::PruneMissingDownloads => self.prune_missing_downloads(),
             Command::ReadArticle(id) => self.read_article(id).await,
             Command::PreviewMedia {
                 post_id,
                 max_bytes,
                 generation,
-            } => self.preview_media(post_id, max_bytes, generation),
+                partial_video,
+            } => self.preview_media_with(post_id, max_bytes, generation, partial_video),
             Command::PreviewContext(generation) => self.set_preview_context(generation),
             Command::RetainPreviewMedia {
                 post_ids,
