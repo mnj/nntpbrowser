@@ -17,11 +17,12 @@ fn stage_dir(job: &JobRow) -> PathBuf {
 }
 
 impl Worker {
+    /// Durably stage one fragment. The caller records the segment as written
+    /// with the rest of its pipeline window.
     pub(super) fn stage_uu_segment(
         &self,
         job: &JobRow,
         segment: &SegmentRow,
-        server: i64,
         body: &[u8],
     ) -> Result<(), String> {
         let path = staged(job, segment);
@@ -35,10 +36,7 @@ impl Worker {
             .map_err(|error| error.to_string())?;
         let pending = path.with_extension("pending");
         std::fs::write(&pending, body).map_err(|error| error.to_string())?;
-        std::fs::rename(pending, path).map_err(|error| error.to_string())?;
-        self.catalog
-            .set_segment_state(segment.id, "written", Some(server))
-            .map_err(|error| error.to_string())
+        std::fs::rename(pending, path).map_err(|error| error.to_string())
     }
 
     pub(super) async fn finish_uu_downloads(

@@ -92,11 +92,17 @@ impl Browser {
     }
 }
 
-/// Round play/stop control painted over a tile. Returns its click response.
-pub(super) fn play_button(ui: &mut egui::Ui, center: egui::Pos2, playing: bool) -> egui::Response {
+/// Click area of a tile's play/stop control, separate from its painting so the
+/// tile can register it above its own click area.
+pub(super) fn play_response(
+    ui: &egui::Ui,
+    center: egui::Pos2,
+    id: i64,
+    playing: bool,
+) -> egui::Response {
     let rect = egui::Rect::from_center_size(center, egui::vec2(34.0, 34.0));
     let response = ui
-        .interact(rect, ui.id().with("play"), egui::Sense::click())
+        .interact(rect, ui.id().with(("play", id)), egui::Sense::click())
         .on_hover_cursor(egui::CursorIcon::PointingHand)
         .on_hover_text(if playing {
             "Stop"
@@ -110,11 +116,20 @@ pub(super) fn play_button(ui: &mut egui::Ui, center: egui::Pos2, playing: bool) 
             if playing { "Stop video" } else { "Play video" },
         )
     });
-    let painter = ui.painter();
+    response
+}
+
+/// Round play/stop control painted over a tile.
+pub(super) fn paint_play_button(
+    painter: &egui::Painter,
+    center: egui::Pos2,
+    playing: bool,
+    hovered: bool,
+) {
     painter.circle_filled(
         center,
         17.0,
-        Color32::from_black_alpha(if response.hovered() { 220 } else { 170 }),
+        Color32::from_black_alpha(if hovered { 220 } else { 170 }),
     );
     painter.circle_stroke(
         center,
@@ -138,5 +153,4 @@ pub(super) fn play_button(ui: &mut egui::Ui, center: egui::Pos2, playing: bool) 
             egui::Stroke::NONE,
         ));
     }
-    response
 }

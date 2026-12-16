@@ -149,8 +149,8 @@ impl Browser {
         if self.picker_loading {
             ui.label(theme::dim(format!(
                 "{} groups · {} articles · {:.1}s · {:.0} groups/s",
-                sample.received,
-                sample.articles,
+                format_count(sample.received),
+                format_count(sample.articles),
                 elapsed,
                 sample.received as f64 / elapsed.max(0.1)
             )));
@@ -179,14 +179,13 @@ impl Browser {
             .count();
         ui.label(theme::dim(format!(
             "{} groups · {} articles · {} subscribed",
-            sample.groups.len(),
-            sample.articles,
+            format_count(sample.groups.len() as u64),
+            format_count(sample.articles),
             count
         )));
         ui.add(
-            egui::TextEdit::singleline(&mut self.picker_filter)
-                .hint_text("Filter newsgroups locally…")
-                .desired_width(ui.available_width()),
+            text_field(&mut self.picker_filter, "Filter newsgroups locally…")
+                .desired_width(f32::INFINITY),
         );
         if self.picker_dirty || self.picker_applied_filter != self.picker_filter {
             self.picker_indexes = filtered_group_indexes(&sample.groups, &self.picker_filter);
@@ -235,6 +234,7 @@ impl Browser {
                         theme::DIM
                     },
                     right,
+                    right,
                 )],
             );
             if response.clicked() {
@@ -252,7 +252,7 @@ impl Browser {
         }
         egui::ScrollArea::vertical()
             .id_salt("subscribe-list")
-            .max_height((ui.available_height() - 58.0).max(100.0))
+            .max_height((ui.available_height() - 66.0).max(100.0))
             .auto_shrink([false, false])
             .show_rows(ui, 28.0, self.picker_indexes.len(), |ui, range| {
                 for row in range {
@@ -267,7 +267,7 @@ impl Browser {
                                 egui::vec2(ui.available_width(), 24.0),
                                 egui::Sense::hover(),
                             );
-                            let articles = group.posts().to_string();
+                            let articles = format_count(group.posts());
                             let status = sort::posting_label(group.status);
                             let name_rect = egui::Rect::from_min_size(
                                 rect.min,
@@ -284,8 +284,8 @@ impl Browser {
                                 rect.left() + name_w,
                                 rect,
                                 &[
-                                    (90.0, &articles, theme::DIM, true),
-                                    (85.0, status, theme::DIM, false),
+                                    (90.0, &articles, theme::DIM, true, true),
+                                    (85.0, status, theme::DIM, false, false),
                                 ],
                             );
                             response.on_hover_text(format!(
@@ -299,8 +299,7 @@ impl Browser {
         ui.separator();
         ui.horizontal(|ui| {
             ui.add(
-                egui::TextEdit::singleline(&mut self.picker_name)
-                    .hint_text("Or enter an exact group name")
+                text_field(&mut self.picker_name, "Or enter an exact group name")
                     .desired_width((ui.available_width() - 120.0).max(100.0)),
             );
             if ui.button("Subscribe").clicked() {

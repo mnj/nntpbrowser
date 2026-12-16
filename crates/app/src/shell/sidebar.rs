@@ -4,17 +4,18 @@ impl Browser {
     pub(super) fn tree(&mut self, ui: &mut egui::Ui) {
         dense(ui);
         ui.horizontal(|ui| {
-            ui.label(theme::heading("Newsgroups"));
+            ui.label(
+                egui::RichText::new("Newsgroups")
+                    .family(egui::FontFamily::Name("semibold".into()))
+                    .size(18.0)
+                    .color(theme::TEXT),
+            );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if panel_toggle(ui, true).clicked() {
                     self.sidebar_open = false;
                 }
             });
         });
-        ui.add_space(2.0);
-        ui.label(theme::dim("Subscribed groups"));
-        ui.add_space(8.0);
-        ui.separator();
         ui.add_space(8.0);
         if self.servers.is_empty() {
             ui.label(theme::dim("No servers yet."));
@@ -56,31 +57,67 @@ impl Browser {
             .iter()
             .filter(|group| group.server_id == server.id && group.subscribed)
             .count();
-        let mut title = format!(
-            "{}  {}",
-            if server.enabled { "●" } else { "○" },
-            server.name
+        let part = |size: f32, color: Color32| egui::TextFormat {
+            font_id: FontId::proportional(size),
+            color,
+            valign: egui::Align::Center,
+            ..Default::default()
+        };
+        let mut text = egui::text::LayoutJob::default();
+        text.append(
+            "●  ",
+            0.0,
+            part(
+                9.0,
+                if server.enabled {
+                    theme::ACCENT
+                } else {
+                    theme::FAINT
+                },
+            ),
+        );
+        text.append(
+            &server.name,
+            0.0,
+            part(
+                15.0,
+                if server.enabled {
+                    theme::TEXT
+                } else {
+                    theme::DIM
+                },
+            ),
         );
         if subscribed > 0 {
-            title.push_str(&format!("  ({subscribed})"));
+            text.append(&format!("   {subscribed}"), 0.0, part(13.0, theme::FAINT));
         }
-        if server.fill {
-            title.push_str("  · fill");
+        for (shown, tag) in [(server.fill, "fill"), (!server.enabled, "off")] {
+            if shown {
+                text.append(&format!("   {tag}"), 0.0, part(12.0, theme::FAINT));
+            }
         }
-        if !server.enabled {
-            title.push_str("  · off");
-        }
-        let text = if server.enabled {
-            egui::RichText::new(title).size(15.0).color(theme::TEXT)
-        } else {
-            egui::RichText::new(title).size(15.0).color(theme::DIM)
-        };
         let header = egui::CollapsingHeader::new(text)
             .id_salt(("server", server.id))
             .default_open(self.servers.len() == 1 || self.selected_server == Some(server.id))
             .show(ui, |ui| self.server_body(ui, server.id));
         let server_id = server.id;
-        header.header_response.context_menu(|ui| {
+        let mut summary = vec![plural(
+            subscribed as i64,
+            "subscribed group",
+            "subscribed groups",
+        )];
+        if server.fill {
+            summary.push("fill server: used when other servers miss an article".into());
+        }
+        if !server.enabled {
+            summary.push("disabled in Settings".into());
+        }
+        let header_response = header.header_response.on_hover_text(format!(
+            "{}\n{}",
+            server.name,
+            summary.join(" · ")
+        ));
+        header_response.context_menu(|ui| {
             if ui.button("Edit server").clicked() {
                 self.edit_server(server_id);
                 ui.close();
@@ -145,7 +182,9 @@ impl Browser {
         if ui
             .add(
                 egui::Button::new(
-                    egui::RichText::new("+ Subscribe to groups").color(theme::ACCENT),
+                    egui::RichText::new("+ Subscribe to groups")
+                        .size(14.0)
+                        .color(theme::ACCENT),
                 )
                 .fill(Color32::TRANSPARENT)
                 .stroke(egui::Stroke::NONE),

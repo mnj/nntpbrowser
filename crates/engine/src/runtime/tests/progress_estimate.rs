@@ -1,6 +1,6 @@
 //! Job totals never equal bytes done while parts are still outstanding.
 use super::*;
-use crate::decode::Part;
+use store::{TransferOutcome, TransferResult};
 
 fn job(worker: &Worker, name: &str, sizes: &[i64]) -> i64 {
     let mut begin = 0;
@@ -26,20 +26,33 @@ fn job(worker: &Worker, name: &str, sizes: &[i64]) -> i64 {
         .unwrap()
 }
 
+fn record_written(worker: &Worker, job_id: i64, segment_id: i64, begin: i64, bytes: i64) {
+    worker
+        .catalog
+        .apply_transfer_results(&[TransferResult {
+            job_id,
+            segment_id,
+            outcome: TransferOutcome::Written {
+                server_id: Some(1),
+                bounds: Some((begin, begin + bytes)),
+                bytes,
+            },
+        }])
+        .unwrap();
+}
+
 /// Write `actual` bytes for every part, returning (done, total) after each.
 fn write_all_parts(worker: &Worker, id: i64, actual: usize) -> Vec<(i64, i64)> {
     let segments = worker.catalog.segments_for_job(id).unwrap();
     let mut seen = Vec::new();
     for (index, segment) in segments.iter().enumerate() {
-        let job = worker.catalog.job_by_id(id).unwrap().unwrap();
-        let part = Part {
-            filename: Some("payload.bin".into()),
-            begin: (index * actual) as u64,
-            file_size: None,
-            data: vec![7; actual],
-            crc32: 0,
-        };
-        worker.write_transfer(&job, segment, 1, &part).unwrap();
+        record_written(
+            worker,
+            id,
+            segment.id,
+            (index * actual) as i64,
+            actual as i64,
+        );
         let job = worker.catalog.job_by_id(id).unwrap().unwrap();
         seen.push((job.bytes_done, job.bytes_total));
     }
@@ -80,21 +93,8 @@ async fn accurate_total_is_left_alone_and_other_unwritten_states_still_count() {
         .catalog
         .set_segment_state(segments[2].id, "missing", None)
         .unwrap();
-    let estimate = worker.catalog.job_remaining_estimate(id).unwrap();
-    assert_eq!(
-        (estimate.unwritten, estimate.unwritten_known_bytes),
-        (3, 300)
-    );
     for (index, segment) in segments[..2].iter().enumerate() {
-        let job = worker.catalog.job_by_id(id).unwrap().unwrap();
-        let part = Part {
-            filename: None,
-            begin: index as u64 * 150,
-            file_size: None,
-            data: vec![1; 150],
-            crc32: 0,
-        };
-        worker.write_transfer(&job, segment, 1, &part).unwrap();
+        record_written(&worker, id, segment.id, index as i64 * 150, 150);
     }
     // 300 bytes are written but one part is unresolved: not yet complete.
     let job = worker.catalog.job_by_id(id).unwrap().unwrap();

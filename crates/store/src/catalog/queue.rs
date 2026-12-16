@@ -185,27 +185,6 @@ impl Catalog {
         Ok(())
     }
 
-    /// Aggregate counts for re-estimating a job's total size without loading
-    /// its segments.
-    pub fn job_remaining_estimate(&self, job_id: i64) -> Result<RemainingEstimate, Error> {
-        Ok(self.lock().prepare_cached(
-            "SELECT
-                COALESCE(SUM(state!='written'), 0),
-                COALESCE(SUM(CASE WHEN state!='written' AND end>begin THEN end-begin ELSE 0 END), 0),
-                COALESCE(SUM(state!='written' AND end<=begin), 0),
-                COALESCE(SUM(state='written'), 0)
-             FROM segment WHERE job_id=?1",
-        )?
-        .query_row([job_id], |row| {
-            Ok(RemainingEstimate {
-                unwritten: row.get(0)?,
-                unwritten_known_bytes: row.get(1)?,
-                unwritten_unknown: row.get(2)?,
-                written: row.get(3)?,
-            })
-        })?)
-    }
-
     pub fn segments_for_job(&self, job_id: i64) -> Result<Vec<SegmentRow>, Error> {
         let conn = self.lock();
         let mut stmt = conn.prepare_cached(
@@ -242,7 +221,7 @@ impl Catalog {
     }
 }
 
-fn job_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<JobRow> {
+pub(super) fn job_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<JobRow> {
     Ok(JobRow {
         id: row.get(0)?,
         post_id: row.get(1)?,
@@ -257,7 +236,7 @@ fn job_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<JobRow> {
     })
 }
 
-fn segment_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<SegmentRow> {
+pub(super) fn segment_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<SegmentRow> {
     Ok(SegmentRow {
         id: row.get(0)?,
         job_id: row.get(1)?,

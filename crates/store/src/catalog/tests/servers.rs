@@ -50,7 +50,7 @@ fn version_one_migrates_starttls_and_preserves_server_credentials() {
         .lock()
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 3);
+    assert_eq!(version, 4);
     let mut settings = server("upgraded");
     settings.tls = false;
     settings.starttls = true;

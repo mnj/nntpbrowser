@@ -88,6 +88,17 @@ CREATE INDEX file_post ON file(post_id);
 CREATE INDEX segment_job ON segment(job_id);
 "#;
 
+/// Version 4 keeps scheduler passes proportional to schedulable work: the
+/// queue is read through the active-job index, and pending segments arrive in
+/// `(filename, part)` order without sorting the whole job.
+const SCHEDULER_SCHEMA: &str = r#"
+CREATE INDEX IF NOT EXISTS segment_job_state ON segment(job_id, state, filename, part);
+CREATE INDEX IF NOT EXISTS job_active ON job(id)
+    WHERE state NOT IN ('done','cancelled','failed','paused');
+"#;
+
+const VERSION: i64 = 4;
+
 const REPAIR_SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS job_recovery (
     job_id INTEGER PRIMARY KEY REFERENCES job(id) ON DELETE CASCADE,
@@ -139,30 +150,29 @@ pub(super) fn prepare(conn: &Connection) -> Result<(), Error> {
     }
     conn.execute("PRAGMA foreign_keys=ON", [])?;
     let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
-    if version == 0 {
-        let tx = conn.unchecked_transaction()?;
-        tx.execute_batch(SCHEMA)?;
-        tx.execute_batch(REPAIR_SCHEMA)?;
-        tx.execute("PRAGMA user_version=3", [])?;
-        tx.commit()?;
-    } else if version == 1 {
-        let tx = conn.unchecked_transaction()?;
-        tx.execute(
-            "ALTER TABLE server ADD COLUMN starttls INTEGER NOT NULL DEFAULT 0 CHECK(starttls IN (0,1))",
-            [],
-        )?;
-        tx.execute_batch(REPAIR_SCHEMA)?;
-        tx.execute("PRAGMA user_version=3", [])?;
-        tx.commit()?;
-    } else if version == 2 {
-        let tx = conn.unchecked_transaction()?;
-        tx.execute_batch(REPAIR_SCHEMA)?;
-        tx.execute("PRAGMA user_version=3", [])?;
-        tx.commit()?;
-    } else if version != 3 {
+    if !(0..=VERSION).contains(&version) {
         return Err(Error::Header(format!(
             "unsupported catalog version {version}"
         )));
+    }
+    if version < VERSION {
+        // One transaction per upgrade: a failed step leaves the old version.
+        let tx = conn.unchecked_transaction()?;
+        if version == 0 {
+            tx.execute_batch(SCHEMA)?;
+        }
+        if version == 1 {
+            tx.execute(
+                "ALTER TABLE server ADD COLUMN starttls INTEGER NOT NULL DEFAULT 0 CHECK(starttls IN (0,1))",
+                [],
+            )?;
+        }
+        if version < 3 {
+            tx.execute_batch(REPAIR_SCHEMA)?;
+        }
+        tx.execute_batch(SCHEDULER_SCHEMA)?;
+        tx.execute(&format!("PRAGMA user_version={VERSION}"), [])?;
+        tx.commit()?;
     }
     // A crash can leave an in-flight segment with no worker owning it. Reset
     // transient states atomically so resumed jobs cannot skip unwritten parts.

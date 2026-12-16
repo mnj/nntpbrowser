@@ -3,24 +3,24 @@ use super::*;
 impl Browser {
     pub(super) fn browse(&mut self, ui: &mut egui::Ui) {
         if self.servers.is_empty() {
-            self.placeholder(
+            empty_state(
                 ui,
-                "Add a server, then choose the newsgroups you want to browse.",
-                "Add a server",
-                true,
+                "Add a news server",
+                "Connect to a Usenet provider, then choose the newsgroups you want to browse.",
             );
+            ui.vertical_centered(|ui| {
+                if primary(ui, "Add a server") {
+                    self.begin_new_server();
+                }
+            });
             return;
         }
         if self.selected_group.is_none() {
-            ui.add_space(28.0);
-            ui.label(theme::heading("Browse"));
-            ui.add_space(8.0);
-            ui.label(theme::dim(
-                "Choose a subscribed group on the left, or open Subscribe to find groups on a server.",
-            ));
-            ui.label(theme::dim(
-                "Articles lists a group with the selected article underneath. Gallery shows its media as tiles.",
-            ));
+            empty_state(
+                ui,
+                "Choose a newsgroup",
+                "Pick a subscribed group in the sidebar, or use Subscribe to find groups on a server. Articles lists a group with the selected article underneath; Gallery shows its media as tiles.",
+            );
             return;
         }
         self.feed_bar(ui);
@@ -31,23 +31,58 @@ impl Browser {
         }
     }
 
-    pub(super) fn placeholder(
-        &mut self,
-        ui: &mut egui::Ui,
-        sentence: &str,
-        button: &str,
-        add_server: bool,
-    ) {
-        ui.add_space(36.0);
-        ui.label(egui::RichText::new(sentence).color(theme::DIM).size(16.0));
-        ui.add_space(12.0);
-        if primary(ui, button) {
-            if add_server {
-                self.begin_new_server();
-            } else {
-                self.options_open = true;
+    /// Shared empty/loading explanation for the Articles and Gallery panes.
+    pub(super) fn empty_feed(&mut self, ui: &mut egui::Ui) {
+        let searching = !self.search.is_empty();
+        let (title, body) = if self.header_progress.is_some() {
+            (
+                "Fetching article headers…",
+                "Articles appear here as soon as the first batch is cached.",
+            )
+        } else if self.posts_loading {
+            (
+                "Loading articles…",
+                "Reading this group’s local header cache.",
+            )
+        } else if self.posts.is_empty() && searching {
+            (
+                "No matches",
+                "No cached article in this group matches your search.",
+            )
+        } else if self.posts.is_empty() {
+            (
+                "No cached articles yet",
+                "Use Fetch headers above to load this group.",
+            )
+        } else if self.posts_full {
+            (
+                "Nothing in this filter yet",
+                "None of the loaded articles match. Older cached articles may.",
+            )
+        } else {
+            (
+                "Nothing in this filter",
+                "Try All articles, or fetch older headers.",
+            )
+        };
+        empty_state(ui, title, body);
+        ui.vertical_centered(|ui| {
+            if searching && self.posts.is_empty() && !self.posts_loading {
+                if ui.button("Clear search").clicked() {
+                    self.search.clear();
+                    self.reload_posts();
+                }
+            } else if self.posts_full
+                && ui
+                    .add_enabled(
+                        !self.posts_loading,
+                        egui::Button::new("Show more cached articles"),
+                    )
+                    .clicked()
+            {
+                self.load_more();
             }
-        }
+        });
     }
 
     /// One toolbar row plus a fixed-height summary strip. Rarely changed
@@ -83,9 +118,7 @@ impl Browser {
     fn search_box(&mut self, ui: &mut egui::Ui) {
         let clear = if self.search.is_empty() { 0.0 } else { 30.0 };
         let edit = ui.add(
-            egui::TextEdit::singleline(&mut self.search)
-                .hint_text("Search this group…")
-                .margin(egui::Margin::symmetric(10, 7))
+            text_field(&mut self.search, "Search this group…")
                 .desired_width((ui.available_width() - clear - 20.0).max(60.0)),
         );
         if edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {

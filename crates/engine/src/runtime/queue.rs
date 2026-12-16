@@ -94,35 +94,7 @@ impl Worker {
                 return;
             }
         };
-        let mut segments = Vec::new();
-        let mut expected = HashMap::new();
-        for file in &parsed.files {
-            let parsed_name = parse_subject(&file.subject, &file.poster);
-            let filename = parsed_name
-                .filename
-                .unwrap_or_else(|| parsed_name.title.clone());
-            expected.insert(
-                filename.clone(),
-                i64::from(parsed_name.total.unwrap_or(file.segments.len() as u32)),
-            );
-            for segment in &file.segments {
-                let bytes = segment.bytes;
-                let begin = segments
-                    .iter()
-                    .filter(|existing: &&NewSegment| existing.filename == filename)
-                    .map(|existing| existing.end)
-                    .max()
-                    .unwrap_or(0);
-                segments.push(NewSegment {
-                    filename: filename.clone(),
-                    part: segment.number as i64,
-                    message_id: segment.message_id.clone(),
-                    begin,
-                    end: begin + bytes as i64,
-                    article: None,
-                });
-            }
-        }
+        let (segments, expected) = nzb_segments(&parsed);
         let name = parsed
             .files
             .first()
@@ -190,6 +162,40 @@ impl Worker {
         segments.sort_by(|a, b| (&a.filename, a.part).cmp(&(&b.filename, b.part)));
         Ok(segments)
     }
+}
+
+/// Expand NZB files into queue segments plus each file's expected part count.
+/// A segment begins where the previous segment of the same filename ended;
+/// the running end per filename keeps import linear in the segment count.
+pub(super) fn nzb_segments(parsed: &nzb::Nzb) -> (Vec<NewSegment>, HashMap<String, i64>) {
+    let mut segments =
+        Vec::with_capacity(parsed.files.iter().map(|file| file.segments.len()).sum());
+    let mut expected = HashMap::new();
+    let mut ends = HashMap::<String, i64>::new();
+    for file in &parsed.files {
+        let parsed_name = parse_subject(&file.subject, &file.poster);
+        let filename = parsed_name
+            .filename
+            .unwrap_or_else(|| parsed_name.title.clone());
+        expected.insert(
+            filename.clone(),
+            i64::from(parsed_name.total.unwrap_or(file.segments.len() as u32)),
+        );
+        let end = ends.entry(filename.clone()).or_insert(0);
+        for segment in &file.segments {
+            let begin = *end;
+            *end = begin + segment.bytes as i64;
+            segments.push(NewSegment {
+                filename: filename.clone(),
+                part: segment.number as i64,
+                message_id: segment.message_id.clone(),
+                begin,
+                end: *end,
+                article: None,
+            });
+        }
+    }
+    (segments, expected)
 }
 
 pub(super) fn sanitize(title: &str) -> String {

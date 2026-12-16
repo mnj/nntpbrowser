@@ -52,9 +52,7 @@ impl Browser {
                         self.choose_nzb();
                     }
                     ui.add(
-                        egui::TextEdit::singleline(&mut state.search)
-                            .hint_text("Search downloads…")
-                            .margin(egui::Margin::symmetric(10, 7))
+                        text_field(&mut state.search, "Search downloads…")
                             .desired_width((ui.available_width() - 28.0).clamp(80.0, 260.0)),
                     );
                 });
@@ -69,8 +67,7 @@ impl Browser {
                 ui.horizontal(|ui| {
                     ui.label(theme::dim("NZB path"));
                     ui.add(
-                        egui::TextEdit::singleline(&mut self.nzb_path)
-                            .hint_text("/path/to/file.nzb")
+                        text_field(&mut self.nzb_path, "/path/to/file.nzb")
                             .desired_width((ui.available_width() - 190.0).max(80.0)),
                     );
                     if primary(ui, "Import") {
