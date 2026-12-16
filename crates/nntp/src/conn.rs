@@ -56,6 +56,7 @@ pub struct Connection {
     mode: Mode,
     strategy: HeaderStrategy,
     legacy_overview: bool,
+    selected: Option<String>,
     tls_active: bool,
     socket_metrics: Option<crate::pool::metrics::Socket>,
     registration: Option<crate::connection_stats::Registration>,
@@ -137,6 +138,7 @@ impl Connection {
             mode: Mode::Plain,
             strategy: HeaderStrategy::Unknown,
             legacy_overview: false,
+            selected: None,
             tls_active: cfg.tls == TlsMode::Implicit,
             socket_metrics: None,
             registration,
@@ -190,7 +192,14 @@ impl Connection {
         if code != 211 {
             return Err(Error::from_status(code, text));
         }
-        parse_group_status(&text, name)
+        let status = parse_group_status(&text, name)?;
+        self.selected = Some(name.to_owned());
+        Ok(status)
+    }
+
+    /// The group this connection's article numbers refer to.
+    pub(crate) fn selected_group(&self) -> Option<&str> {
+        self.selected.as_deref()
     }
 
     pub async fn list_active(&mut self, wildmat: &str) -> Result<Vec<GroupInfo>, Error> {

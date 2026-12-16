@@ -138,42 +138,19 @@ impl Browser {
                 completed,
                 total,
             } => {
-                if self.header_task_group == Some(group_id)
-                    || (self.header_task_group.is_none()
-                        && (self.selected_group == Some(group_id) || (first == 0 && total == 0)))
-                {
-                    self.header_task_group = Some(group_id);
-                    let progress = self
-                        .header_progress
-                        .get_or_insert_with(HeaderProgress::default);
-                    progress.received = received;
-                    progress.stored = stored;
-                    progress.first = first;
-                    progress.last = last;
-                    progress.completed = completed.min(total);
-                    progress.total = total;
-                }
+                let progress = self.header_tasks.entry(group_id).or_default();
+                progress.received = received;
+                progress.stored = stored;
+                progress.first = first;
+                progress.last = last;
+                progress.completed = completed.min(total);
+                progress.total = total;
             }
             Event::HeaderFetchFinished { group_id, error } => {
-                let progress = if self.header_task_group == Some(group_id) {
-                    self.header_task_group = None;
-                    self.header_cancel_pending = false;
-                    self.header_progress.take()
-                } else if self.header_task_group.is_none() && self.selected_group == Some(group_id)
-                {
-                    self.header_progress.take()
-                } else {
-                    None
-                };
+                let progress = self.header_tasks.remove(&group_id);
                 if self.selected_group == Some(group_id) {
                     if let Some(error) = error {
                         self.notice = self.scrub_text(&error);
-                        // A search may have queued a new LoadPosts while headers
-                        // were being fetched. Its reply is still useful.
-                        if self.post_request.is_none() {
-                            self.posts_loading = false;
-                            self.append_posts = false;
-                        }
                     } else {
                         if let Some(progress) = progress {
                             self.notice = if progress.received == 0 && progress.total == 0 {
@@ -191,12 +168,7 @@ impl Browser {
                 }
             }
             Event::HeaderFetchCancelled { group_id } => {
-                if self.header_task_group == Some(group_id)
-                    || (self.header_task_group.is_none() && self.selected_group == Some(group_id))
-                {
-                    self.header_task_group = None;
-                    self.header_progress = None;
-                    self.header_cancel_pending = false;
+                if self.header_tasks.remove(&group_id).is_some() {
                     self.notice = "Header fetch cancelled. Cached headers kept.".into();
                     if self.selected_group == Some(group_id) {
                         self.reload_posts();

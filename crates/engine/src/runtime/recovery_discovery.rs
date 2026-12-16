@@ -38,6 +38,7 @@ pub(super) fn scan_cached(
 /// connection, so the caller can interrupt network waits on pause/cancel.
 pub(super) async fn overview_batch(
     pool: &Pool,
+    group: &str,
     first: u64,
     last: u64,
 ) -> Result<Vec<Record>, String> {
@@ -50,7 +51,7 @@ pub(super) async fn overview_batch(
     let mut overflow = false;
     let (overflow_tx, overflow_rx) = tokio::sync::oneshot::channel();
     let mut overflow_tx = Some(overflow_tx);
-    let fetch = pool.fetch_overview(first, last, |line| {
+    let fetch = pool.fetch_group_overview(group, first, last, |line| {
         received = received.saturating_add(1);
         bytes = bytes.saturating_add(
             line.subject.len() + line.from.len() + line.date.len() + line.message_id.len(),

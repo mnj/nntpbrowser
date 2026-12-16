@@ -43,14 +43,6 @@ impl Browser {
                     }
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let picking = self.nzb_pick.is_some();
-                    if ui
-                        .add_enabled(!picking, egui::Button::new("Import NZB…"))
-                        .on_hover_text("Choose an .nzb file to download. Repair (PAR2) files are fetched automatically only when parts are missing.")
-                        .clicked()
-                    {
-                        self.choose_nzb();
-                    }
                     ui.add(
                         text_field(&mut state.search, "Search downloads…")
                             .desired_width((ui.available_width() - 28.0).clamp(80.0, 260.0)),

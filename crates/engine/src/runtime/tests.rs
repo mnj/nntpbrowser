@@ -228,8 +228,7 @@ fn fixture_worker() -> (Worker, UnboundedReceiver<Event>) {
             pools: HashMap::new(),
             network_timeout_secs: 8,
             network_timeout_dirty: false,
-            active_header_fetch: None,
-            header_fetch_cancelled: false,
+            header_fetches: Default::default(),
             transfers: tokio::task::JoinSet::new(),
             in_flight: HashMap::new(),
             transfer_generation: HashMap::new(),
@@ -272,6 +271,7 @@ fn fixture_server(port: u16) -> NewServer {
 
 mod ensure_headers;
 mod failures;
+mod header_background;
 mod header_cancel;
 mod headers;
 mod lifecycle;

@@ -150,8 +150,9 @@ fn header_completion_only_reloads_matching_group_and_releases_errors() {
         group_id: 2,
         error: Some("overview: timeout".into()),
     });
-    assert!(!browser.posts_loading);
-    assert!(browser.post_request.is_none());
+    // The failed fetch is over, while the list's own query is untouched.
+    assert!(!browser.fetching_headers());
+    assert!(browser.post_request == pending && browser.posts_loading);
     browser.on_event(Event::HeaderFetchFinished {
         group_id: 2,
         error: None,

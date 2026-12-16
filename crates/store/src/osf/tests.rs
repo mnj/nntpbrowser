@@ -330,3 +330,48 @@ fn remove_group_refuses_symlinked_cache_ancestors_and_keeps_targets() {
         fs::remove_dir_all(outside).unwrap();
     }
 }
+
+#[test]
+fn background_compaction_keeps_later_batches_and_discards_itself_after_removal() {
+    let root = temp_root("background-compact");
+    let store = HeaderStore::open(&root).unwrap();
+    for article in 1..=20 {
+        store
+            .append_range(1, "alt.test", &[rec(article, "first")])
+            .unwrap();
+    }
+    let plan = store.plan_compaction(1, "alt.test").unwrap().unwrap();
+    store
+        .append_range(1, "alt.test", &[rec(21, "later")])
+        .unwrap();
+    assert!(store.install_compaction(plan.merge().unwrap()).unwrap());
+    assert_eq!(
+        store.stored_ranges(1, "alt.test").unwrap(),
+        [(1, 20), (21, 21)]
+    );
+    let mut articles = Vec::new();
+    let bad = store
+        .for_each(1, "alt.test", |record| articles.push(record.article))
+        .unwrap();
+    assert!(bad.is_empty());
+    assert_eq!(articles, (1..=21).collect::<Vec<_>>());
+    assert_eq!(store.sweep_orphans(1, "alt.test").unwrap(), 0);
+
+    // The group is removed between merging and installing.
+    for article in 22..=60 {
+        store
+            .append_range(1, "alt.test", &[rec(article, "more")])
+            .unwrap();
+    }
+    let merged = store
+        .plan_compaction(1, "alt.test")
+        .unwrap()
+        .unwrap()
+        .merge()
+        .unwrap();
+    store.remove_group(1, "alt.test").unwrap();
+    assert!(!matches!(store.install_compaction(merged), Ok(true)));
+    assert!(store.stored_ranges(1, "alt.test").unwrap().is_empty());
+    assert_eq!(fs::read_dir(root.join(".staging")).unwrap().count(), 0);
+    fs::remove_dir_all(root).unwrap();
+}

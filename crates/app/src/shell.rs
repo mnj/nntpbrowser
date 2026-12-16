@@ -3,7 +3,7 @@
 //! The main window is a server/group sidebar plus an article browser. Server host,
 //! port, TLS, and login live in the Settings dialog.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::Arc;
@@ -178,6 +178,8 @@ struct HeaderProgress {
     completed: u64,
     total: u64,
     started: Instant,
+    /// Cancel was requested; the worker has not confirmed it yet.
+    cancelling: bool,
 }
 
 impl Default for HeaderProgress {
@@ -190,6 +192,7 @@ impl Default for HeaderProgress {
             completed: 0,
             total: 0,
             started: Instant::now(),
+            cancelling: false,
         }
     }
 }
@@ -272,9 +275,8 @@ pub struct Browser {
     sidebar_open: bool,
     header_limit: u64,
     header_scope: HeaderScope,
-    header_progress: Option<HeaderProgress>,
-    header_task_group: Option<i64>,
-    header_cancel_pending: bool,
+    /// Running header fetches by group; several groups can fetch at once.
+    header_tasks: BTreeMap<i64, HeaderProgress>,
     download_limit: u64,
     confirm_delete: bool,
     select_new: bool,
@@ -414,9 +416,7 @@ impl Browser {
             sidebar_open,
             header_limit: 10_000,
             header_scope: HeaderScope::Latest,
-            header_progress: None,
-            header_task_group: None,
-            header_cancel_pending: false,
+            header_tasks: BTreeMap::new(),
             download_limit: 100,
             confirm_delete: false,
             select_new: false,

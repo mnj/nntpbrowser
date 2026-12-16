@@ -11,6 +11,7 @@ impl Worker {
             self.notice("delete server: server was not found".into());
             return;
         }
+        self.cancel_server_header_fetches(id);
         // SQLite can reuse this ID. Remove its old provider's article cache
         // before deleting the row so a reused ID starts without stale ranges.
         if let Err(err) = self.headers.remove_server(id) {

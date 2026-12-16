@@ -34,10 +34,10 @@ impl Browser {
     /// Shared empty/loading explanation for the Articles and Gallery panes.
     pub(super) fn empty_feed(&mut self, ui: &mut egui::Ui) {
         let searching = !self.search.is_empty();
-        let (title, body) = if self.header_progress.is_some() {
+        let (title, body) = if self.fetching_headers() {
             (
                 "Fetching article headers…",
-                "Articles appear here as soon as the first batch is cached.",
+                "Articles appear here when the fetch finishes. Other groups and downloads stay available meanwhile.",
             )
         } else if self.posts_loading {
             (
@@ -288,7 +288,7 @@ impl Browser {
                     }
                     ui.label(theme::dim(format!("· {shown} listed")));
                 }
-                if self.posts_loading && self.header_progress.is_none() {
+                if self.posts_loading {
                     ui.spinner();
                     ui.label(theme::dim("Loading cached articles…"));
                 } else if self.posts_full && link(ui, "Load more").on_hover_text("List more articles from the local cache.").clicked() {

@@ -10,9 +10,11 @@ use xxhash_rust::xxh3::xxh3_64;
 use crate::error::Error;
 
 mod cleanup;
+mod compaction;
 mod format;
 mod manifest;
 mod recovery;
+pub use compaction::{CompactionPlan, MergedRanges};
 use format::*;
 use manifest::*;
 
@@ -43,7 +45,9 @@ impl HeaderStore {
         let root = root.as_ref().to_path_buf();
         fs::create_dir_all(&root)?;
         set_dir_mode(&root)?;
-        Ok(Self { root })
+        let store = Self { root };
+        store.clear_staging();
+        Ok(store)
     }
 
     /// Remove a deleted server's overview cache so SQLite ID reuse cannot
@@ -177,83 +181,6 @@ impl HeaderStore {
             removed += 1;
         }
         Ok(removed)
-    }
-
-    pub fn compact_if_needed(&self, server_id: i64, group: &str) -> Result<bool, Error> {
-        let dir = self.group_dir(server_id, group)?;
-        let manifest = read_manifest(&dir)?;
-        if manifest.files.len() <= 16 {
-            return Ok(false);
-        }
-        // Only join adjacent spans. Joining across an unsynced hole would make
-        // stored_ranges claim historical headers that were never downloaded.
-        let mut runs: Vec<Vec<ManifestFile>> = Vec::new();
-        for source in &manifest.files {
-            if let Some(run) = runs.last_mut() {
-                if source.low <= run.last().unwrap().high.saturating_add(1) {
-                    run.push(source.clone());
-                    continue;
-                }
-            }
-            runs.push(vec![source.clone()]);
-        }
-        if runs.iter().all(|run| run.len() == 1) {
-            return Ok(false);
-        }
-        let mut replacement = Manifest {
-            watermark: manifest.watermark,
-            files: Vec::new(),
-        };
-        let mut created = Vec::new();
-        let merge = (|| {
-            for run in runs {
-                if run.len() == 1 {
-                    replacement.files.push(run[0].clone());
-                    continue;
-                }
-                let low = run[0].low;
-                let high = run.last().unwrap().high;
-                let name = unique_name(&dir, low, high);
-                let path = dir.join(&name);
-                created.push(path.clone());
-                // Keep one decoded input block and one output block in memory.
-                let mut writer = OsfWriter::new(&path, low, high, DEFAULT_BLOCK)?;
-                for source in &run {
-                    let mut write_error = None;
-                    let bad =
-                        read_osf_range(&dir.join(&source.name), 0, u64::MAX, &mut |record| {
-                            if write_error.is_none() {
-                                write_error = writer.push(&record).err();
-                            }
-                        })?;
-                    if let Some(error) = write_error {
-                        return Err(error);
-                    }
-                    if !bad.is_empty() {
-                        return Err(Error::Header("cannot compact damaged header blocks".into()));
-                    }
-                }
-                writer.finish()?;
-                replacement.files.push(ManifestFile { name, low, high });
-            }
-            write_manifest(&dir, &replacement)
-        })();
-        if let Err(error) = merge {
-            for path in created {
-                let _ = fs::remove_file(path);
-            }
-            return Err(error);
-        }
-        for source in manifest.files {
-            if !replacement
-                .files
-                .iter()
-                .any(|file| file.name == source.name)
-            {
-                let _ = fs::remove_file(dir.join(source.name));
-            }
-        }
-        Ok(true)
     }
 
     fn group_dir(&self, server_id: i64, group: &str) -> Result<PathBuf, Error> {

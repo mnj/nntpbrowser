@@ -90,6 +90,8 @@ impl Worker {
                 self.cancel(job.id);
             }
         }
+        // Stop writing this group's headers before its cache and row go away.
+        self.cancel_header_fetch(group.id);
         for path in generated_files {
             fs::remove_file(path).map_err(|e| e.to_string())?;
         }

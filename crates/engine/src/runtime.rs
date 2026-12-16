@@ -7,6 +7,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crossbeam_channel::Receiver;
+use header_fetch::HeaderScope;
 use nntp::Pool;
 use store::{Catalog, GroupRow, HeaderStore, ServerRow};
 use tokio::sync::mpsc::UnboundedSender;
@@ -17,9 +18,8 @@ mod api;
 mod article;
 mod completeness;
 mod downloads;
-mod ensure_headers;
 mod finalize;
-mod header_wait;
+mod header_fetch;
 mod job_events;
 mod legacy_cache;
 mod manage_downloads;
@@ -43,8 +43,7 @@ struct Worker {
     pools: HashMap<i64, Arc<Pool>>,
     network_timeout_secs: u64,
     network_timeout_dirty: bool,
-    active_header_fetch: Option<i64>,
-    header_fetch_cancelled: bool,
+    header_fetches: header_fetch::HeaderFetches,
     transfers: tokio::task::JoinSet<scheduler::WindowResult>,
     in_flight: HashMap<i64, (i64, u64)>,
     transfer_generation: HashMap<i64, u64>,
@@ -104,8 +103,7 @@ async fn run_worker(data_dir: PathBuf, cmd_rx: Receiver<Command>, evt: Unbounded
         pools: HashMap::new(),
         network_timeout_secs: 8,
         network_timeout_dirty: false,
-        active_header_fetch: None,
-        header_fetch_cancelled: false,
+        header_fetches: Default::default(),
         transfers: tokio::task::JoinSet::new(),
         in_flight: HashMap::new(),
         transfer_generation: HashMap::new(),
@@ -143,7 +141,8 @@ async fn run_worker(data_dir: PathBuf, cmd_rx: Receiver<Command>, evt: Unbounded
                 Err(crossbeam_channel::TryRecvError::Disconnected) => return,
             }
         }
-        let worked = worker.drive_one().await;
+        let headers = worker.drive_headers().await;
+        let worked = worker.drive_one().await || headers;
         if !worked {
             tokio::time::sleep(Duration::from_millis(40)).await;
         }
@@ -189,6 +188,7 @@ impl Worker {
                 enabled,
             } => {
                 self.pools.remove(&id);
+                self.restart_server_header_fetches(id);
                 if let Err(err) = self.catalog.update_server(id, &server, enabled) {
                     self.notice(format!("update server: {err}"));
                 }
@@ -225,10 +225,12 @@ impl Worker {
                 from,
                 until,
             } => self.load_posts_in_date_range(group_id, after, &search, from, until),
-            Command::SyncGroup(id) => self.sync_group(id).await,
+            Command::SyncGroup(id) => self.request_headers(id, HeaderScope::New),
             Command::CancelHeaderFetch(id) => self.cancel_header_fetch(id),
-            Command::EnsureGroupHeaders(id) => self.ensure_group_headers(id).await,
-            Command::FetchHeaders { group_id, limit } => self.fetch_headers(group_id, limit).await,
+            Command::EnsureGroupHeaders(id) => self.request_headers(id, HeaderScope::Initial),
+            Command::FetchHeaders { group_id, limit } => {
+                self.request_headers(group_id, HeaderScope::Latest(limit))
+            }
             Command::OpenPost(id) => self.open_post(id),
             Command::QueuePost { post_id } => self.queue_post(post_id),
             Command::QueueGroup {

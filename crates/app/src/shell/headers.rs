@@ -18,7 +18,7 @@ impl Browser {
     /// One primary action whose label states its scope, with the scope and
     /// amount in the attached menu.
     pub(super) fn header_controls(&mut self, ui: &mut egui::Ui) {
-        let fetching = self.header_progress.is_some();
+        let fetching = self.fetching_headers();
         let ready = self.selected_group.is_some() && !self.posts_loading && !fetching;
         let label = match self.header_scope {
             HeaderScope::Latest => format!("Fetch latest {}", limit_label(self.header_limit)),

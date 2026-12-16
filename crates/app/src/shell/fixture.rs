@@ -128,16 +128,20 @@ impl Browser {
                 browser.files.clear();
             }
             "headers" => {
-                browser.header_progress = Some(HeaderProgress {
-                    received: 5000,
-                    stored: 4000,
-                    first: 10001,
-                    last: 20000,
-                    completed: 6000,
-                    total: 10000,
-                    started: Instant::now() - Duration::from_secs(12),
-                });
-                browser.posts_loading = true;
+                let group = browser.selected_group.unwrap_or(1);
+                browser.header_tasks.insert(
+                    group,
+                    HeaderProgress {
+                        received: 5000,
+                        stored: 4000,
+                        first: 10001,
+                        last: 20000,
+                        completed: 6000,
+                        total: 10000,
+                        started: Instant::now() - Duration::from_secs(12),
+                        cancelling: false,
+                    },
+                );
             }
             "empty" => {
                 browser.posts.clear();

@@ -34,7 +34,7 @@ impl Browser {
                 }
             }
             ui.add_space(12.0);
-            let group_width = (ui.available_width() - 205.0).clamp(150.0, 460.0);
+            let group_width = (ui.available_width() - 315.0).clamp(120.0, 460.0);
             self.active_group_name(ui, group_width);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui.button("Settings").clicked() {
@@ -53,6 +53,15 @@ impl Browser {
                     if active > 0 {
                         self.show_transfers = true;
                     }
+                }
+                if ui
+                    .add_enabled(self.nzb_pick.is_none(), egui::Button::new("Add NZB…"))
+                    .on_hover_text(
+                        "Choose an .nzb file to download, or drop one anywhere on this window. Repair (PAR2) files are fetched only when parts are missing.",
+                    )
+                    .clicked()
+                {
+                    self.choose_nzb();
                 }
             });
         });

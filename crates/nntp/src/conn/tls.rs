@@ -56,6 +56,7 @@ impl Connection {
         self.overview = None;
         self.strategy = HeaderStrategy::Unknown;
         self.legacy_overview = false;
+        self.selected = None;
         Ok(())
     }
 }

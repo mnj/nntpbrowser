@@ -139,7 +139,7 @@ fn automatic_header_fetch_preserves_search_and_dates_and_ignores_unfiltered_page
         completed: 0,
         total: 0,
     });
-    assert!(browser.header_progress.is_some());
+    assert!(browser.fetching_headers());
     // Header synchronization publishes an unfiltered page. It must not
     // replace the active Gallery query, even when that query returned empty.
     browser.on_event(Event::PostsPage {
@@ -152,7 +152,7 @@ fn automatic_header_fetch_preserves_search_and_dates_and_ignores_unfiltered_page
         group_id: 1,
         error: None,
     });
-    assert!(browser.header_progress.is_none());
+    assert!(!browser.fetching_headers());
     assert!(browser.posts_loading);
     assert!(browser.post_request.as_ref() == Some(&request));
 }
@@ -176,9 +176,9 @@ fn cancelling_headers_reloads_current_date_query_without_recording_an_error() {
         completed: 0,
         total: 0,
     });
-    browser.header_cancel_pending = true;
+    browser.header_tasks.get_mut(&1).unwrap().cancelling = true;
     browser.on_event(engine::Event::HeaderFetchCancelled { group_id: 1 });
-    assert!(browser.header_progress.is_none() && !browser.header_cancel_pending);
+    assert!(browser.header_tasks.is_empty());
     assert!(browser.post_request == query && browser.posts_loading);
     assert_eq!(browser.error_count, 0);
 }

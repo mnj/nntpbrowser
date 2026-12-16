@@ -1,11 +1,15 @@
 //! Article queueing, segment downloads, and previews.
 
+use super::header_fetch::HeaderScope;
 use super::{Command, Worker};
 use nntp::ArticleRef;
 
 impl Worker {
     pub(super) async fn drive_one(&mut self) -> bool {
-        if self.network_timeout_dirty && self.transfers.is_empty() && self.preview_tasks.is_empty()
+        if self.network_timeout_dirty
+            && self.transfers.is_empty()
+            && self.preview_tasks.is_empty()
+            && !self.header_fetches.using_network()
         {
             self.pools.clear();
             self.network_timeout_dirty = false;
@@ -56,7 +60,14 @@ impl Worker {
     pub(super) fn poll_controls(&mut self) {
         while let Ok(command) = self.cmd_rx.try_recv() {
             match command {
-                Command::CancelHeaderFetch(id) => self.route_header_cancel(id),
+                // Requests only join a queue, so they keep their order with a
+                // cancel that arrives in the same burst.
+                Command::SyncGroup(id) => self.request_headers(id, HeaderScope::New),
+                Command::EnsureGroupHeaders(id) => self.request_headers(id, HeaderScope::Initial),
+                Command::FetchHeaders { group_id, limit } => {
+                    self.request_headers(group_id, HeaderScope::Latest(limit));
+                }
+                Command::CancelHeaderFetch(id) => self.cancel_header_fetch(id),
                 Command::Pause(id) => self.pause(id),
                 Command::Resume(id) => self.resume(id),
                 Command::Cancel(id) => self.cancel(id),

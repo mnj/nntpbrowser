@@ -150,7 +150,7 @@ impl Worker {
                 .recovery_network(
                     job.id,
                     generation,
-                    recovery_discovery::overview_batch(&pool, first, last),
+                    recovery_discovery::overview_batch(&pool, &context.group, first, last),
                 )
                 .await
             else {

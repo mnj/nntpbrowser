@@ -61,6 +61,7 @@ async fn queued_fetch_then_immediate_cancel_respects_order_before_network_dispat
                     worker.on_command(command).await;
                 }
             }
+            worker.settle_headers().await;
         })
         .await
         .expect("already queued cancellation should return immediately");
@@ -70,7 +71,7 @@ async fn queued_fetch_then_immediate_cancel_respects_order_before_network_dispat
             .stored_ranges(sid, "alt.test")
             .unwrap()
             .is_empty());
-        assert!(worker.active_header_fetch.is_none());
+        assert!(worker.header_fetches.is_empty());
         assert!(
             tokio::time::timeout(Duration::from_millis(50), listener.accept())
                 .await
@@ -131,7 +132,7 @@ async fn cancellation_interrupts_connect_and_group_waits_and_discards_the_socket
             .unwrap()
             .is_empty());
         assert_eq!(worker.pools[&sid].open_connections(), 0);
-        assert!(worker.active_header_fetch.is_none());
+        assert!(worker.header_fetches.is_empty());
     }
 }
 
@@ -222,6 +223,7 @@ async fn cancellation_keeps_completed_windows_discards_the_tail_and_resumes_miss
     while let Ok(command) = worker.cmd_rx.try_recv() {
         worker.on_command(command).await;
     }
+    worker.settle_headers().await;
     assert_eq!(worker.catalog.post_count(gid).unwrap(), 20010);
     assert_eq!(worker.headers.watermark(sid, "alt.test").unwrap(), 20010);
     let events = std::iter::from_fn(|| events.try_recv().ok()).collect::<Vec<_>>();
